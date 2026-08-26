@@ -1,0 +1,49 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "SmartLookApp/**"
+      - "SmartLookApp.xcodeproj/**"
+      - ".github/workflows/build-unsigned-ipa.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Check out sanitized source
+        uses: actions/checkout@v4
+
+      - name: Build unsigned device app
+        run: |
+          set -euo pipefail
+          rm -rf build
+          xcodebuild \
+            -project SmartLookApp.xcodeproj \
+            -scheme SmartLookApp \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CONFIGURATION_BUILD_DIR="$PWD/build/App" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload
+          cp -R build/App/SmartLookApp.app build/Payload/
+          /usr/bin/zip -qry build/SmartLookApp-unsigned.ipa build/Payload
+
+      - name: Publish IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartLookApp-unsigned-ipa
+          path: build/SmartLookApp-unsigned.ipa
+          if-no-files-found: error
