@@ -1,5 +1,66 @@
 import Foundation
 
+struct MVDEditTrainingContext: Codable, Hashable {
+    var editMode: Bool = false
+    var originalClient: String = ""
+    var originalUCID: String = ""
+    var originalRecordId: String = ""
+    var manufacturer: String = ""
+    var model: String = ""
+}
+
+/// Local fleet manifest. The shipped values are sanitized demo entries; a private
+/// manifest can be imported later into Application Support without GitHub access.
+struct MVDPrivateFleetManifest: Codable {
+    var aircraft: [MVDFleetAircraft]
+}
+
+struct MVDFleetAircraft: Codable, Identifiable, Hashable {
+    var id: String { "\(customer)-\(nose)" }
+    let nose: String
+    let model: String
+    let customer: String
+}
+
+enum MVDLocalFleetCatalog {
+    static let demo: [MVDFleetAircraft] = [
+        .init(nose: "7LA", model: "B777-300", customer: "AA"),
+        .init(nose: "7LB", model: "B777-300", customer: "AA"),
+        .init(nose: "7AA", model: "B777-200", customer: "AA"),
+        .init(nose: "7AD", model: "B777-200", customer: "AA"),
+        .init(nose: "2001", model: "B777-200", customer: "UA")
+    ]
+
+    static func load() -> [MVDFleetAircraft] {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PrivateFleet", isDirectory: true)
+            .appendingPathComponent("fleet-manifest.json")
+        guard let data = try? Data(contentsOf: url),
+              let manifest = try? JSONDecoder().decode(MVDPrivateFleetManifest.self, from: data),
+              !manifest.aircraft.isEmpty else { return demo }
+        return manifest.aircraft.sorted { $0.nose.localizedStandardCompare($1.nose) == .orderedAscending }
+    }
+}
+
+struct MVDPrivateSeatManifest: Codable {
+    var nose: String
+    var seats: [String]
+}
+
+enum MVDLocalSeatCatalog {
+    static func seats(for nose: String) -> [String] {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PrivateFleet", isDirectory: true)
+        if let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil),
+           let url = files.first(where: { $0.lastPathComponent == "seat-\(nose.uppercased()).json" }),
+           let data = try? Data(contentsOf: url),
+           let manifest = try? JSONDecoder().decode(MVDPrivateSeatManifest.self, from: data) {
+            return manifest.seats.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+        return []
+    }
+}
+
 /// Mirrors the Android TrainingPayload without embedding operational data.
 struct MVDTrainingPayload: Codable, Identifiable {
     var id: String { "\(aircraftNose)-\(ataChapter)-\(partName)" }
