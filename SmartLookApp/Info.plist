@@ -4,8 +4,6 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>SmartLookApp</string>
-	<key>CFBundleExecutable</key>
-	<string>SmartLookApp</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.aeronexares.smartlookapp.mvd</string>
 	<key>CFBundleName</key>
@@ -16,6 +14,8 @@
 	<string>0.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSCameraUsageDescription</key>
+	<string>SmartLookApp uses the camera to stage training photos locally on this iPad.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>
