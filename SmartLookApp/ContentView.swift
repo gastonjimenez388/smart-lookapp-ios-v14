@@ -8,20 +8,9 @@ import AVFoundation
 
 // MARK: - Sanitized MVD session
 
-struct MVDSampleAircraft: Identifiable {
-    let id = UUID()
-    let nose: String
-    let model: String
-    let customer: String
-}
+typealias MVDSampleAircraft = MVDFleetAircraft
 
-private let sampleFleet = [
-    MVDSampleAircraft(nose: "7LA", model: "B777-300", customer: "AA"),
-    MVDSampleAircraft(nose: "7AD", model: "B777-200", customer: "AA"),
-    MVDSampleAircraft(nose: "7LB", model: "B777-300", customer: "AA"),
-    MVDSampleAircraft(nose: "7AA", model: "B777-200", customer: "AA"),
-    MVDSampleAircraft(nose: "2001", model: "B777-200", customer: "UA")
-]
+private var sampleFleet: [MVDSampleAircraft] { MVDLocalFleetCatalog.load() }
 
 struct MVDSession {
     var employeeID = "224170"
@@ -296,6 +285,12 @@ struct SearchView: View {
     @State private var manual = "AMM"
     @State private var resultShown = false
     @State private var results: [MVDTrainingPayload] = []
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var sourceImage: UIImage?
+    @State private var extractedImage: UIImage?
+    @State private var showCamera = false
+    @State private var showExtractor = false
+    @State private var imageStatus = "No image selected"
     private let manuals = ["AMM", "AIPC", "WDM", "FIM", "CMM"]
 
     var body: some View {
@@ -303,6 +298,27 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("VISUAL INTELLIGENCE SEARCH").font(.title3.weight(.black))
                 Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").foregroundStyle(.secondary)
+                Text("IMAGE SEARCH / EXTRACTION").sectionTitle()
+                HStack {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showCamera = true } label: { Label("CAMERA", systemImage: "camera") }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 1, matching: .images) {
+                        Label("PHOTO LIBRARY", systemImage: "photo.on.rectangle")
+                    }.buttonStyle(.bordered)
+                }
+                if let image = extractedImage ?? sourceImage {
+                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 190)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    HStack {
+                        Text(imageStatus).font(.caption).foregroundStyle(.green)
+                        Spacer()
+                        Button("EXTRACT PIECE") { showExtractor = true }.buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    Text("Select a photo or open the native iPad camera.").font(.caption).foregroundStyle(.secondary)
+                }
                 HStack { ForEach(manuals, id: \.self) { item in Button(item) { manual = item }.buttonStyle(.borderedProminent).tint(manual == item ? .blue : .gray) } }
                 TextField("EICAS MESSAGE", text: $eicas).textFieldStyle(.roundedBorder)
                 TextField("FIM CODE (XX-XX-XX)", text: $fim).textFieldStyle(.roundedBorder)
@@ -312,9 +328,10 @@ struct SearchView: View {
                     resultShown = true
                 } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && extractedImage == nil)
                 if resultShown {
                     if let first = results.first {
-                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint)
+                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint, store: store)
                     } else {
                         Text("NO LOCAL MATCHES").font(.headline).foregroundStyle(.secondary).card()
                     }
@@ -323,6 +340,29 @@ struct SearchView: View {
             .padding(16)
         }
         .background(Color.appBackground)
+        .onChange(of: selectedPhotos) { items in
+            guard let item = items.first else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                    await MainActor.run { sourceImage = image; extractedImage = nil; imageStatus = "Full image loaded locally" }
+                }
+            }
+        }
+        .sheet(isPresented: $showCamera) {
+            CameraPicker { image in
+                if let image { sourceImage = image; extractedImage = nil; imageStatus = "Camera image loaded locally" }
+                showCamera = false
+            }
+        }
+        .sheet(isPresented: $showExtractor) {
+            if let image = sourceImage {
+                ImageExtractionView(image: image) { cropped in
+                    extractedImage = cropped
+                    imageStatus = "Piece extracted locally; SEARCH is ready"
+                    showExtractor = false
+                } onCancel: { showExtractor = false }
+            }
+        }
     }
 }
 
@@ -332,7 +372,9 @@ struct SearchResult: View {
     let eicas: String
     let fim: String
     let maint: String
+    @ObservedObject var store: MVDLocalStore
     @State private var isSpeaking = false
+    @State private var feedback: Bool?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
@@ -340,7 +382,21 @@ struct SearchResult: View {
             Text(payload.partName).font(.headline).foregroundStyle(.blue)
             Text("Manual: \(payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
             Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode) • MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
-            Link(destination: URL(string: "https://example.com/sanitized-boeing-link")!) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
+            if let url = URL(string: payload.pinpointLink.isEmpty ? payload.trainingProcedureLink : payload.pinpointLink), url.scheme != nil {
+                Link(destination: url) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
+            } else {
+                Label("DOCUMENT LINK NOT AVAILABLE", systemImage: "link.slash").foregroundStyle(.secondary)
+            }
+            HStack {
+                Text("Was this result useful?").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button { feedback = true; store.registerSearchFeedback(for: payload, positive: true) } label: {
+                    Image(systemName: feedback == true ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }.tint(.green)
+                Button { feedback = false; store.registerSearchFeedback(for: payload, positive: false) } label: {
+                    Image(systemName: feedback == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                }.tint(.red)
+            }
             Button {
                 if isSpeaking {
                     MVDLocalSpeech.shared.stop()
@@ -371,6 +427,7 @@ struct TrainingView: View {
     @State private var rii = false
     @State private var lmp = false
     @State private var etops = false
+    @State private var selectedSeat = ""
     @State private var saved = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importedPhotoNames: [String] = []
@@ -448,6 +505,20 @@ struct TrainingView: View {
                     }
                 }
             }
+            Section("SEAT / CMM LOCATOR") {
+                let seats = MVDLocalSeatCatalog.seats(for: session.nose)
+                if seats.isEmpty {
+                    Text("Import PrivateFleet/seat-\(session.nose).json to show the complete seat list.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Picker("Seat", selection: $selectedSeat) {
+                        Text("Select seat").tag("")
+                        ForEach(seats, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Section("MANUAL LINKS QUEUE") { TextField("PASTE BOEING LINK", text: .constant("")); HStack { TextField("ATA", text: .constant("")); TextField("SUB-ATA", text: .constant("")) }; Button("ADD TO QUEUE (+)") { } }
             Section("GENERAL INFORMATION") {
                 TextField("PART NAME", text: $partName)
@@ -481,6 +552,44 @@ struct TrainingView: View {
             CameraPicker { image in
                 if let image { saveCapturedImage(image) }
                 showCamera = false
+            }
+        }
+    }
+}
+
+private struct ImageExtractionView: View {
+    let image: UIImage
+    let onAccept: (UIImage) -> Void
+    let onCancel: () -> Void
+    @State private var rect = CGRect(x: 0.18, y: 0.18, width: 0.64, height: 0.64)
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { proxy in
+                ZStack {
+                    Color.black
+                    Image(uiImage: image).resizable().scaledToFit()
+                    Rectangle().stroke(.cyan, lineWidth: 3)
+                        .frame(width: proxy.size.width * rect.width, height: proxy.size.height * rect.height)
+                        .position(x: proxy.size.width * (rect.minX + rect.width / 2), y: proxy.size.height * (rect.minY + rect.height / 2))
+                        .gesture(DragGesture().onChanged { value in
+                            let w = rect.width, h = rect.height
+                            rect.origin.x = min(max(value.location.x / proxy.size.width - w / 2, 0), 1 - w)
+                            rect.origin.y = min(max(value.location.y / proxy.size.height - h / 2, 0), 1 - h)
+                        })
+                }
+            }
+            .navigationTitle("EXTRACT PIECE")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Accept") {
+                        let size = image.size
+                        let crop = CGRect(x: size.width * rect.minX, y: size.height * rect.minY,
+                                          width: size.width * rect.width, height: size.height * rect.height)
+                        if let cg = image.cgImage?.cropping(to: crop) { onAccept(UIImage(cgImage: cg)) }
+                    }
+                }
             }
         }
     }
