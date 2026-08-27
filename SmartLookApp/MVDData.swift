@@ -59,6 +59,21 @@ struct MVDFleetAircraft: Codable, Identifiable, Hashable {
             eoLink: try values.decodeIfPresent(String.self, forKey: .eoLink) ?? ""
         )
     }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(nose, forKey: .nose)
+        try values.encode(model, forKey: .model)
+        try values.encode(customer, forKey: .customer)
+        try values.encode(manufacturer, forKey: .manufacturer)
+        try values.encode(folderPath, forKey: .folderPath)
+        try values.encode(trainingPath, forKey: .trainingPath)
+        try values.encode(riiLink, forKey: .riiLink)
+        try values.encode(lmp, forKey: .lmp)
+        try values.encode(lmpLink, forKey: .lmpLink)
+        try values.encode(etopsLink, forKey: .etopsLink)
+        try values.encode(eoLink, forKey: .eoLink)
+    }
 }
 
 enum MVDLocalFleetCatalog {
@@ -93,19 +108,22 @@ enum MVDLocalFleetCatalog {
         }
     }
 
-    static let all: [MVDFleetAircraft] =
-        aircraft(b777200AA, model: "B777-200", customer: "AA", training: "B777-200ER") +
-        aircraft(b777300AA, model: "B777-300", customer: "AA", training: "B777-300ER") +
-        aircraft(b7878AA, model: "B787-8", customer: "AA", training: "B787-8") +
-        aircraft(b7879AA, model: "B787-9", customer: "AA", training: "B787-9") +
-        aircraft(b737823(), model: "B737-823", customer: "AA", training: "B737-800") +
-        aircraft(b737Max8(), model: "B737-MAX8", customer: "AA", training: "B737-MAX8") +
-        aircraft(Array(1...32).map { String(format: "%03d", $0) }, model: "A319-115", customer: "AA", manufacturer: "Airbus", training: "A319") +
-        aircraft(["300","301","302","303","304","305","306","313"], model: "A321-253NY", customer: "AA", manufacturer: "Airbus", training: "A321NY") +
-        aircraft(Array(400...474).map(String.init), model: "A321-253NX", customer: "AA", manufacturer: "Airbus", training: "A321NX") +
-        aircraft(Array(950...959).map(String.init), model: "A321-253N", customer: "AA", manufacturer: "Airbus", training: "A321N") +
-        aircraft((784...799).map(String.init) + (850...910).map(String.init) + (928...934).map(String.init) + (986...998).map(String.init), model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321") +
-        aircraft(Array(279...293).map(String.init), model: "A330-243", customer: "AA", manufacturer: "Airbus", training: "A330")
+    static let all: [MVDFleetAircraft] = {
+        var result: [MVDFleetAircraft] = []
+        result += aircraft(b777200AA, model: "B777-200", customer: "AA", training: "B777-200ER")
+        result += aircraft(b777300AA, model: "B777-300", customer: "AA", training: "B777-300ER")
+        result += aircraft(b7878AA, model: "B787-8", customer: "AA", training: "B787-8")
+        result += aircraft(b7879AA, model: "B787-9", customer: "AA", training: "B787-9")
+        result += aircraft(b737823(), model: "B737-823", customer: "AA", training: "B737-800")
+        result += aircraft(b737Max8(), model: "B737-MAX8", customer: "AA", training: "B737-MAX8")
+        result += aircraft(Array(1...32).map { String(format: "%03d", $0) }, model: "A319-115", customer: "AA", manufacturer: "Airbus", training: "A319")
+        result += aircraft(["300","301","302","303","304","305","306","313"], model: "A321-253NY", customer: "AA", manufacturer: "Airbus", training: "A321NY")
+        result += aircraft(Array(400...474).map(String.init), model: "A321-253NX", customer: "AA", manufacturer: "Airbus", training: "A321NX")
+        result += aircraft(Array(950...959).map(String.init), model: "A321-253N", customer: "AA", manufacturer: "Airbus", training: "A321N")
+        result += aircraft((784...799).map(String.init) + (850...910).map(String.init) + (928...934).map(String.init) + (986...998).map(String.init), model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321")
+        result += aircraft(Array(279...293).map(String.init), model: "A330-243", customer: "AA", manufacturer: "Airbus", training: "A330")
+        return result
+    }()
 
     static let demo = all
 
@@ -382,3 +400,4 @@ enum MVDLocationData {
         return configuration.seats.first { $0.contains(seat: selection.location) }?.cmmNumber
     }
 }
+
