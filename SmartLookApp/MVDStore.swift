@@ -6,13 +6,40 @@ import NaturalLanguage
 /// this fixture is intentionally sanitized and contains no aircraft data.
 final class MVDLocalStore: ObservableObject {
     @Published private(set) var training: [MVDTrainingPayload] = [
-        MVDTrainingPayload(aircraftNose: "7LA", model: "B777-300", customerCode: "DEMO", manualType: "AMM", ataChapter: "33-42", partName: "Sanitized light assembly", faultCode: "33-42-00", eicasMessage: "DEMO LIGHT", description: "Sanitized MVD fixture for local search validation")
+        MVDTrainingPayload(aircraftNose: "7LA", model: "B777-300", customerCode: "DEMO", manualType: "AMM", ataChapter: "33-42", partName: "Sanitized light assembly", faultCode: "33-42-00", eicasMessage: "DEMO LIGHT", pinpointLink: "https://example.com/sanitized-boeing-link", description: "Sanitized MVD fixture for local search validation")
     ]
 
     @Published private(set) var audit: [MVDAuditItem] = [
         MVDAuditItem(id: "DEMO-33-42-001", ucid: "33-42-001", title: "Sanitized light assembly", isDone: false, boeingLink: "https://example.com/sanitized-boeing-link", manualRef: "AMM 33-42", imageFiles: [], originClient: "DEMO"),
         MVDAuditItem(id: "DEMO-22-31-002", ucid: "22-31-002", title: "Sanitized valve reference", isDone: true, boeingLink: "https://example.com/sanitized-boeing-link", manualRef: "AMM 22-31", imageFiles: [], originClient: "DEMO")
     ]
+
+    @Published private(set) var lastSearchEmbedding: [Double] = []
+    @Published private(set) var searchFeedback: [String: Bool] = [:]
+
+    init() {
+        loadPrivateTrainingIndex()
+    }
+
+    /// Reads only files already present on the iPad. Nothing is uploaded and the
+    /// directory structure remains the Android-compatible search hierarchy.
+    func loadPrivateTrainingIndex() {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TrainingData", isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
+        var imported: [MVDTrainingPayload] = []
+        for case let url as URL in enumerator where url.pathExtension.lowercased() == "json" {
+            guard let data = try? Data(contentsOf: url) else { continue }
+            if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
+                imported.append(contentsOf: values)
+            } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
+                imported.append(value)
+            }
+        }
+        let importedIDs = Set(imported.map(\.id))
+        training.removeAll { importedIDs.contains($0.id) }
+        training.append(contentsOf: imported)
+    }
 
     func search(eicas: String, fim: String, maint: String, manual: String) -> [MVDTrainingPayload] {
         let e = eicas.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -23,6 +50,21 @@ final class MVDLocalStore: ObservableObject {
         }.filter { item in
             e.isEmpty && f.isEmpty && m.isEmpty || relevance(of: item, eicas: e, fim: f, maint: m) > 0
         }.sorted { relevance(of: $0, eicas: e, fim: f, maint: m) > relevance(of: $1, eicas: e, fim: f, maint: m) }
+    }
+
+    func registerSearchFeedback(for payload: MVDTrainingPayload, positive: Bool) {
+        let fields = [payload.eicasMessage, payload.faultCode, payload.matMessage,
+                      payload.partName, payload.ataChapter, payload.description]
+        lastSearchEmbedding = MVDLocalEmbedding.vector(for: fields.joined(separator: " "))
+        searchFeedback[payload.id] = positive
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SearchFeedback", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let record: [String: Any] = ["recordId": payload.id, "positive": positive,
+                                     "embedding": lastSearchEmbedding]
+        if let data = try? JSONSerialization.data(withJSONObject: record) {
+            try? data.write(to: folder.appendingPathComponent("\(payload.id).json"), options: .atomic)
+        }
     }
 
     private func relevance(of item: MVDTrainingPayload, eicas: String, fim: String, maint: String) -> Int {
