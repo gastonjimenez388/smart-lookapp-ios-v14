@@ -143,32 +143,32 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let labeledName: String?
 
     func asPayload(manualType: String) -> MVDTrainingPayload {
-        MVDTrainingPayload(
-            recordId: recordId ?? ucid ?? UUID().uuidString,
-            aircraftNose: aircraftNose ?? "N/A",
-            model: model ?? "N/A",
-            customerCode: customerCode ?? "DEMO",
-            manualType: manualType.uppercased(),
-            ataChapter: ataChapter ?? "N/A",
-            subAta: subAta ?? "",
-            partName: partName ?? labeledName ?? "Imported component",
-            faultCode: faultCode ?? "",
-            matMessage: matMessage ?? "",
-            eicasMessage: eicasMessage ?? "",
-            eicasLevel: eicasLevel ?? "",
-            pinpointLink: pinpointLink ?? "",
-            trainingProcedureLink: trainingProcedureLink ?? "",
-            pageNumber: pageNumber ?? "",
-            isRii: isRii ?? false,
-            isLmp: isLmp ?? false,
-            isEtops: isEtops ?? false,
-            isAadr: isAadr ?? false,
-            isGpm: isGpm ?? false,
-            isEo: isEo ?? false,
-            checkLink: checkLink ?? "",
-            description: description ?? "",
-            imageFiles: imageFiles ?? []
-        )
+        var result = MVDTrainingPayload()
+        result.recordId = recordId ?? ucid ?? UUID().uuidString
+        result.aircraftNose = aircraftNose ?? "N/A"
+        result.model = model ?? "N/A"
+        result.customerCode = customerCode ?? "DEMO"
+        result.manualType = manualType.uppercased()
+        result.ataChapter = ataChapter ?? "N/A"
+        result.subAta = subAta ?? ""
+        result.partName = partName ?? labeledName ?? "Imported component"
+        result.faultCode = faultCode ?? ""
+        result.matMessage = matMessage ?? ""
+        result.eicasMessage = eicasMessage ?? ""
+        result.eicasLevel = eicasLevel ?? ""
+        result.pinpointLink = pinpointLink ?? ""
+        result.trainingProcedureLink = trainingProcedureLink ?? ""
+        result.pageNumber = pageNumber ?? ""
+        result.isRii = isRii ?? false
+        result.isLmp = isLmp ?? false
+        result.isEtops = isEtops ?? false
+        result.isAadr = isAadr ?? false
+        result.isGpm = isGpm ?? false
+        result.isEo = isEo ?? false
+        result.checkLink = checkLink ?? ""
+        result.description = description ?? ""
+        result.imageFiles = imageFiles ?? []
+        return result
     }
 }
 
