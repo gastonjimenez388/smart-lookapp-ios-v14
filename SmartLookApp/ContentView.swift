@@ -125,6 +125,7 @@ struct LoginView: View {
 
 struct MainShell: View {
     @State var session: MVDSession
+    @StateObject private var store = MVDLocalStore()
     @State private var selectedTab = 0
     @State private var showFleet = false
 
@@ -136,13 +137,13 @@ struct MainShell: View {
                     DashboardView(session: session, selectedTab: $selectedTab)
                         .tabItem { Label("Dashboard", systemImage: "square.grid.2x2.fill") }
                         .tag(0)
-                    SearchView(session: session)
+                    SearchView(session: session, store: store)
                         .tabItem { Label("Search", systemImage: "magnifyingglass") }
                         .tag(1)
                     TrainingView(session: session)
                         .tabItem { Label("Training", systemImage: "brain.head.profile") }
                         .tag(2)
-                    AuditView(session: session)
+                    AuditView(session: session, store: store)
                         .tabItem { Label("Audit", systemImage: "checklist") }
                         .tag(3)
                 }
@@ -274,11 +275,13 @@ struct ActionButton: View {
 
 struct SearchView: View {
     let session: MVDSession
+    @ObservedObject var store: MVDLocalStore
     @State private var eicas = ""
     @State private var fim = ""
     @State private var maint = ""
     @State private var manual = "AMM"
     @State private var resultShown = false
+    @State private var results: [MVDTrainingPayload] = []
     private let manuals = ["AMM", "AIPC", "WDM", "FIM", "CMM"]
 
     var body: some View {
@@ -290,9 +293,18 @@ struct SearchView: View {
                 TextField("EICAS MESSAGE", text: $eicas).textFieldStyle(.roundedBorder)
                 TextField("FIM CODE (XX-XX-XX)", text: $fim).textFieldStyle(.roundedBorder)
                 TextField("MAINT MSG (XX-XXXX)", text: $maint).textFieldStyle(.roundedBorder)
-                Button { resultShown = true } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
+                Button {
+                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual)
+                    resultShown = true
+                } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                if resultShown { SearchResult(manual: manual, eicas: eicas, fim: fim, maint: maint) }
+                if resultShown {
+                    if let first = results.first {
+                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint)
+                    } else {
+                        Text("NO LOCAL MATCHES").font(.headline).foregroundStyle(.secondary).card()
+                    }
+                }
             }
             .padding(16)
         }
@@ -301,6 +313,7 @@ struct SearchView: View {
 }
 
 struct SearchResult: View {
+    let payload: MVDTrainingPayload
     let manual: String
     let eicas: String
     let fim: String
@@ -308,10 +321,10 @@ struct SearchResult: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
-            Text("ATA 33-42").font(.title2.weight(.black))
-            Text("Sanitized component match").font(.headline).foregroundStyle(.blue)
-            Text("Manual: \(manual) • EICAS: \(eicas.isEmpty ? "—" : eicas)")
-            Text("FIM: \(fim.isEmpty ? "—" : fim) • MAINT: \(maint.isEmpty ? "—" : maint)").foregroundStyle(.secondary)
+            Text("ATA \(payload.ataChapter)").font(.title2.weight(.black))
+            Text(payload.partName).font(.headline).foregroundStyle(.blue)
+            Text("Manual: \(payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
+            Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode) • MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
             Link(destination: URL(string: "https://example.com/sanitized-boeing-link")!) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
         }
         .card()
@@ -360,9 +373,8 @@ struct TrainingView: View {
 
 struct AuditView: View {
     let session: MVDSession
+    @ObservedObject var store: MVDLocalStore
     @State private var client = "AA"
-    @State private var checks = [false, false, true, false]
-    private let items = [("33-42-001", "Wiring panel reference"), ("33-42-002", "Light assembly"), ("22-31-003", "Air conditioning valve"), ("24-10-004", "Power distribution")]
 
     var body: some View {
         List {
@@ -370,9 +382,10 @@ struct AuditView: View {
                 HStack { Text("AUDIT CHECKLIST").font(.headline.weight(.black)); Spacer(); Picker("Client", selection: $client) { Text("AA").tag("AA"); Text("DEMO").tag("DEMO") }.labelsHidden() }
             }
             Section("INDEX • PART NAME • DONE") {
-                ForEach(items.indices, id: \.self) { index in
-                    HStack { Text(items[index].0).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(items[index].1).font(.subheadline); Spacer(); Image(systemName: checks[index] ? "checkmark.square.fill" : "square").foregroundStyle(checks[index] ? .green : .secondary) }
-                        .contentShape(Rectangle()).onTapGesture { checks[index].toggle() }
+                ForEach(store.audit) { item in
+                    Button { store.toggleAudit(id: item.id) } label: {
+                        HStack { Text(item.ucid).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(item.title).font(.subheadline); Spacer(); Image(systemName: item.isDone ? "checkmark.square.fill" : "square").foregroundStyle(item.isDone ? .green : .secondary) }
+                    }
                 }
             }
             Section { Text("Selected aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").font(.caption).foregroundStyle(.secondary) }
