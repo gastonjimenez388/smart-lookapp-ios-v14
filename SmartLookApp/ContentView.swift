@@ -4,6 +4,7 @@ import Foundation
 import UIKit
 import Vision
 import ImageIO
+import AVFoundation
 
 // MARK: - Sanitized MVD session
 
@@ -323,6 +324,7 @@ struct SearchResult: View {
     let eicas: String
     let fim: String
     let maint: String
+    @State private var isSpeaking = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
@@ -331,6 +333,17 @@ struct SearchResult: View {
             Text("Manual: \(payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
             Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode) • MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
             Link(destination: URL(string: "https://example.com/sanitized-boeing-link")!) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
+            Button {
+                if isSpeaking {
+                    MVDLocalSpeech.shared.stop()
+                    isSpeaking = false
+                } else {
+                    MVDLocalSpeech.shared.speak(payload)
+                    isSpeaking = true
+                }
+            } label: {
+                Label(isSpeaking ? "STOP LOCAL VOICE" : "READ RESULT ALOUD", systemImage: isSpeaking ? "stop.circle" : "speaker.wave.2")
+            }
         }
         .card()
     }
@@ -496,6 +509,21 @@ private enum MVDLocalExtraction {
             }
         }
     }
+}
+
+private final class MVDLocalSpeech {
+    static let shared = MVDLocalSpeech()
+    private let synthesizer = AVSpeechSynthesizer()
+
+    func speak(_ payload: MVDTrainingPayload) {
+        synthesizer.stopSpeaking(at: .immediate)
+        let text = "ATA \(payload.ataChapter). \(payload.partName). EICAS \(payload.eicasMessage). Fault code \(payload.faultCode)."
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = 0.48
+        synthesizer.speak(utterance)
+    }
+
+    func stop() { synthesizer.stopSpeaking(at: .immediate) }
 }
 
 // MARK: - Audit
