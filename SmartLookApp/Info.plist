@@ -8,6 +8,8 @@
 	<string>com.aeronexares.smartlookapp.mvd</string>
 	<key>CFBundleName</key>
 	<string>SmartLookApp</string>
+	<key>CFBundleExecutable</key>
+	<string>SmartLookApp</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
