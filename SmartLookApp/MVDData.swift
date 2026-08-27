@@ -73,6 +73,91 @@ enum MVDLocalAuth {
     }
 }
 
+enum MVDAircraftConfigurationType: String, Codable {
+    case group1 = "GROUP_1"
+    case group2 = "GROUP_2"
+    case preOlympus = "PRE_OLYMPUS"
+    case postOlympus = "POST_OLYMPUS"
+    case unknown = "UNKNOWN"
+}
+
+struct MVDAircraftCabinConfiguration: Codable, Identifiable {
+    let id = UUID()
+    let aircraftModel: String
+    let customerCode: String
+    let configurationType: MVDAircraftConfigurationType
+    let configurationName: String
+    let noseIDs: Set<String>
+    let firstClassSeats: Int
+    let businessClassSeats: Int
+    let flightAttendantStations: Int
+    let flightDeckStations: Int
+}
+
+/// Configuration authority: aircraft identity comes from the fleet, then the cabin type is resolved.
+enum MVDAircraftConfiguration {
+    static let demo7AD = MVDAircraftCabinConfiguration(
+        aircraftModel: "B777-200",
+        customerCode: "DEMO",
+        configurationType: .unknown,
+        configurationName: "Local MVD configuration pending verified import",
+        noseIDs: ["7AD"],
+        firstClassSeats: 0,
+        businessClassSeats: 0,
+        flightAttendantStations: 8,
+        flightDeckStations: 2
+    )
+
+    static func findByNose(_ nose: String) -> MVDAircraftCabinConfiguration? {
+        demo7AD.noseIDs.contains(nose.uppercased()) ? demo7AD : nil
+    }
+}
+
+enum MVDCMMComponentType: String, Codable {
+    case firstClassSuite = "FIRST_CLASS_SUITE"
+    case businessClassSuite = "BUSINESS_CLASS_SUITE"
+    case businessClassShell = "BUSINESS_CLASS_SHELL"
+    case seatRestraint = "SEAT_RESTRAINT"
+    case seatBelt = "SEAT_BELT"
+    case flightAttendantSeat = "FLIGHT_ATTENDANT_SEAT"
+}
+
+struct MVDCMMDocument: Codable, Identifiable {
+    let id = UUID()
+    let cmmNumber: String
+    var filename: String { "cmm\(cmmNumber.lowercased())" }
+    var displayName: String { "CMM \(cmmNumber)" }
+}
+
+struct MVDCMMApplicabilityContext: Codable {
+    let manufacturer: String
+    let aircraftModel: String
+    let nose: String
+    let configurationType: MVDAircraftConfigurationType?
+    let componentType: MVDCMMComponentType
+    let location: MVDCMMLocationSelection?
+}
+
+struct MVDCMMRoutingResult: Codable {
+    let document: MVDCMMDocument
+    let aircraftModel: String
+    let nose: String
+    let trainingFolder: String
+}
+
+/// Central CMM router. It intentionally returns nil until a verified private seat/CMM map is imported.
+enum MVDCMMApplicability {
+    static func resolve(_ context: MVDCMMApplicabilityContext) -> MVDCMMRoutingResult? {
+        guard context.manufacturer.caseInsensitiveCompare("Boeing") == .orderedSame,
+              MVDAircraftConfiguration.findByNose(context.nose) != nil else { return nil }
+        return nil
+    }
+
+    static func buildTrainingFolder(document: MVDCMMDocument, customerCode: String = "DEMO") -> String {
+        "Application Support/TrainingData/\(customerCode)/Boeing/CMM/\(document.filename)"
+    }
+}
+
 enum MVDCMMLocationDomain: String, Codable {
     case none = "NONE"
     case seat = "SEAT"
