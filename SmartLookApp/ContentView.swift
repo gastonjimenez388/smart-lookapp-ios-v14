@@ -462,8 +462,12 @@ private struct AppLibraryPicker: View {
         NavigationStack {
             Group {
                 if files.isEmpty {
-                    ContentUnavailableView("No images in SmartLookApp", systemImage: "photo.on.rectangle.angled",
-                                           description: Text("Copy JPG or PNG files into SmartLookApp Documents using Apple Devices."))
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.on.rectangle.angled").font(.largeTitle)
+                        Text("No images in SmartLookApp").font(.headline)
+                        Text("Copy JPG or PNG files into SmartLookApp Documents using Apple Devices.")
+                            .font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    }.padding()
                 } else {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 12) {
@@ -498,8 +502,8 @@ private struct AppLibraryPicker: View {
 
     private func appImageFiles() -> [URL] {
         let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let urls = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])
-            ?.compactMap { $0 as? URL } ?? []
+        let urls = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])?
+            .compactMap { $0 as? URL }) ?? []
         return urls.filter { ["jpg", "jpeg", "png", "heic"].contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
