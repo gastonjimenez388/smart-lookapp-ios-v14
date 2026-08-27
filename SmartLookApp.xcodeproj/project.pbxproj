@@ -30,7 +30,7 @@
 		A00000000000000000000018 /* mobilenetv2_embedding.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = SmartLookApp/Models/mobilenetv2_embedding.onnx; sourceTree = "<group>"; };
 		A00000000000000000000019 /* mobilenetv2_embedding.onnx.data */ = {isa = PBXFileReference; lastKnownFileType = file; path = SmartLookApp/Models/mobilenetv2_embedding.onnx.data; sourceTree = "<group>"; };
 		A0000000000000000000001A /* MVDOnnxRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MVDOnnxRuntime.swift; sourceTree = "<group>"; };
-		A0000000000000000000001B /* SmartLookAppLogo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SmartLookAppLogo.png; sourceTree = "<group>"; };
+		A0000000000000000000001B /* SmartLookAppLogo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SmartLookApp/SmartLookAppLogo.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
