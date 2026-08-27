@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import NaturalLanguage
 
 /// Android v12.2 visual ranking contract. Lower values are better distances.
 enum MVDVisualSearchFormula {
@@ -57,13 +56,27 @@ final class MVDLocalStore: ObservableObject {
                 } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
                     imported.append(value)
                 } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
-                    imported.append(value.asPayload(manualType: url.deletingLastPathComponent().lastPathComponent))
+                    let route = inferredRoute(for: url)
+                    imported.append(value.asPayload(manualType: route.manual, route: route))
                 }
             }
         }
         let importedIDs = Set(imported.map(\.id))
         training.removeAll { importedIDs.contains($0.id) }
         training.append(contentsOf: imported)
+    }
+
+    /// Derives the Android-compatible route from the private folder hierarchy.
+    /// Expected forms include AA/Boeing/model/nose/manual and TrainingData/AA/...
+    private func inferredRoute(for url: URL) -> MVDTrainingRoute {
+        let components = url.pathComponents.map { $0.uppercased() }
+        let knownNoses = Set(MVDLocalFleetCatalog.all.map { normalized($0.nose) })
+        let nose = components.first(where: { knownNoses.contains(normalized($0)) }) ?? ""
+        let manualNames = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE", "AARD-200", "AARD-300"]
+        let manual = components.first(where: { manualNames.contains($0.replacingOccurrences(of: "_", with: "-")) }) ?? ""
+        let aircraft = MVDLocalFleetCatalog.all.first { normalized($0.nose) == normalized(nose) }
+        let customer = components.first(where: { $0 == "AA" }) ?? aircraft?.customer ?? "AA"
+        return MVDTrainingRoute(customer: customer, manufacturer: aircraft?.manufacturer ?? "", model: aircraft?.model ?? "", nose: nose, manual: manual)
     }
 
     func search(eicas: String, fim: String, maint: String, manual: String, nose: String) -> [MVDTrainingPayload] {
@@ -209,13 +222,13 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let imageFiles: [String]?
     let labeledName: String?
 
-    func asPayload(manualType: String) -> MVDTrainingPayload {
+    func asPayload(manualType: String, route: MVDTrainingRoute? = nil) -> MVDTrainingPayload {
         var result = MVDTrainingPayload()
         result.recordId = recordId ?? ucid ?? UUID().uuidString
-        result.aircraftNose = aircraftNose ?? "N/A"
-        result.model = model ?? "N/A"
-        result.customerCode = customerCode ?? ""
-        result.manualType = manualType.uppercased()
+        result.aircraftNose = aircraftNose ?? route?.nose ?? "N/A"
+        result.model = model ?? route?.model ?? "N/A"
+        result.customerCode = customerCode ?? route?.customer ?? "AA"
+        result.manualType = manualType.isEmpty ? (route?.manual ?? "AMM") : manualType.uppercased()
         result.ataChapter = ataChapter ?? "N/A"
         result.subAta = subAta ?? ""
         result.partName = partName ?? labeledName ?? ""
@@ -239,16 +252,20 @@ private struct MVDAndroidTrainingRecord: Decodable {
     }
 }
 
+private struct MVDTrainingRoute {
+    let customer: String
+    let manufacturer: String
+    let model: String
+    let nose: String
+    let manual: String
+}
+
 /// Small offline vector fingerprint used until a Core ML embedding model is added.
 /// It is deterministic, has no network dependency, and is safe for sanitized MVD data.
 private enum MVDLocalEmbedding {
     static let dimensions = 32
-    private static let systemEnglishEmbedding = NLEmbedding.sentenceEmbedding(for: .english)
 
     static func vector(for text: String) -> [Double] {
-        if let vector = systemEnglishEmbedding?.vector(for: text), !vector.isEmpty {
-            return vector
-        }
         return fallbackVector(for: text)
     }
 
@@ -272,3 +289,4 @@ private enum MVDLocalEmbedding {
         return dot / (left * right)
     }
 }
+
