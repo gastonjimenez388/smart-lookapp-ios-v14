@@ -45,6 +45,18 @@ final class MVDLocalStore: ObservableObject {
         guard let index = audit.firstIndex(where: { $0.id == id }) else { return }
         audit[index].isDone.toggle()
     }
+
+    func saveTraining(_ payload: MVDTrainingPayload) {
+        training.removeAll { $0.id == payload.id }
+        training.append(payload)
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TrainingData", isDirectory: true)
+            .appendingPathComponent(payload.aircraftNose, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(training) {
+            try? data.write(to: folder.appendingPathComponent("training-index.json"), options: .atomic)
+        }
+    }
 }
 
 /// Small offline vector fingerprint used until a Core ML embedding model is added.
