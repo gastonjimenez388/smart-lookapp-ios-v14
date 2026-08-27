@@ -18,6 +18,10 @@
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
 	<string>SmartLookApp uses the camera to stage training photos locally on this iPad.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>
