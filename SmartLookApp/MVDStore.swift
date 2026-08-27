@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import NaturalLanguage
 
 /// Local-only store. Real AA resources are imported later into Application Support;
 /// this fixture is intentionally sanitized and contains no aircraft data.
@@ -50,8 +51,16 @@ final class MVDLocalStore: ObservableObject {
 /// It is deterministic, has no network dependency, and is safe for sanitized MVD data.
 private enum MVDLocalEmbedding {
     static let dimensions = 32
+    private static let systemEnglishEmbedding = NLEmbedding.sentenceEmbedding(for: .english)
 
     static func vector(for text: String) -> [Double] {
+        if let vector = systemEnglishEmbedding?.vector(for: text), !vector.isEmpty {
+            return vector
+        }
+        return fallbackVector(for: text)
+    }
+
+    private static func fallbackVector(for text: String) -> [Double] {
         var result = Array(repeating: 0.0, count: dimensions)
         let tokens = text.lowercased().split { !$0.isLetter && !$0.isNumber }
         for token in tokens {
