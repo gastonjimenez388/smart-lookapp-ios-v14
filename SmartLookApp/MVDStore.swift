@@ -18,9 +18,21 @@ final class MVDLocalStore: ObservableObject {
         let f = fim.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let m = maint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return training.filter { item in
-            let manualMatch = manual.isEmpty || item.manualType.caseInsensitiveCompare(manual) == .orderedSame
-            let text = [item.eicasMessage, item.faultCode, item.matMessage, item.partName].joined(separator: " ").lowercased()
-            return manualMatch && (e.isEmpty && f.isEmpty && m.isEmpty || (!e.isEmpty && text.contains(e)) || (!f.isEmpty && text.contains(f)) || (!m.isEmpty && text.contains(m)))
+            manual.isEmpty || item.manualType.caseInsensitiveCompare(manual) == .orderedSame
+        }.filter { item in
+            e.isEmpty && f.isEmpty && m.isEmpty || relevance(of: item, eicas: e, fim: f, maint: m) > 0
+        }.sorted { relevance(of: $0, eicas: e, fim: f, maint: m) > relevance(of: $1, eicas: e, fim: f, maint: m) }
+    }
+
+    private func relevance(of item: MVDTrainingPayload, eicas: String, fim: String, maint: String) -> Int {
+        let fields = [
+            item.eicasMessage.lowercased(), item.faultCode.lowercased(), item.matMessage.lowercased(),
+            item.partName.lowercased(), item.ataChapter.lowercased(), item.description.lowercased()
+        ]
+        let queries = [eicas, fim, maint].filter { !$0.isEmpty }
+        guard !queries.isEmpty else { return 1 }
+        return queries.reduce(0) { total, query in
+            total + (fields.contains { $0.contains(query) } ? 1 : 0)
         }
     }
 
