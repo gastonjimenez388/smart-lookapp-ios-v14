@@ -300,6 +300,7 @@ struct SearchView: View {
     @State private var sourceImage: UIImage?
     @State private var extractedImage: UIImage?
     @State private var showCamera = false
+    @State private var showAppLibrary = false
     @State private var showExtractor = false
     @State private var imageStatus = "No image selected"
     private var manuals: [String] {
@@ -358,6 +359,9 @@ struct SearchView: View {
                     }
                     PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 1, matching: .images) {
                         Label("PHOTO LIBRARY", systemImage: "photo.on.rectangle")
+                    }.buttonStyle(.bordered)
+                    Button { showAppLibrary = true } label: {
+                        Label("APP LIBRARY", systemImage: "folder")
                     }.buttonStyle(.bordered)
                     if sourceImage != nil {
                         Button("EXTRACT PIECE") { showExtractor = true }.buttonStyle(.borderedProminent)
@@ -427,6 +431,14 @@ struct SearchView: View {
                 showCamera = false
             }
         }
+        .sheet(isPresented: $showAppLibrary) {
+            AppLibraryPicker { image, name in
+                sourceImage = image
+                extractedImage = nil
+                imageStatus = "App image loaded locally: \(name)"
+                showAppLibrary = false
+            }
+        }
         .sheet(isPresented: $showExtractor) {
             if let image = sourceImage {
                 ImageExtractionView(image: image) { cropped in
@@ -436,6 +448,60 @@ struct SearchView: View {
                 } onCancel: { showExtractor = false }
             }
         }
+    }
+}
+
+private struct AppLibraryPicker: View {
+    let onSelect: (UIImage, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL] = []
+
+    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if files.isEmpty {
+                    ContentUnavailableView("No images in SmartLookApp", systemImage: "photo.on.rectangle.angled",
+                                           description: Text("Copy JPG or PNG files into SmartLookApp Documents using Apple Devices."))
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(files, id: \.path) { file in
+                                Button {
+                                    if let image = UIImage(contentsOfFile: file.path) {
+                                        onSelect(image, file.lastPathComponent)
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        if let image = UIImage(contentsOfFile: file.path) {
+                                            Image(uiImage: image).resizable().scaledToFill()
+                                                .frame(height: 105).clipped().cornerRadius(8)
+                                        } else {
+                                            Color.gray.frame(height: 105).cornerRadius(8)
+                                        }
+                                        Text(file.lastPathComponent).font(.caption2).lineLimit(2)
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding()
+                    }
+                }
+            }
+            .navigationTitle("SmartLookApp Library")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+        }
+        .onAppear { files = appImageFiles() }
+    }
+
+    private func appImageFiles() -> [URL] {
+        let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let urls = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])
+            ?.compactMap { $0 as? URL } ?? []
+        return urls.filter { ["jpg", "jpeg", "png", "heic"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 }
 
@@ -827,3 +893,4 @@ private enum MVDTheme {
 }
 
 #Preview { ContentView() }
+
