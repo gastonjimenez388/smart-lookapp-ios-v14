@@ -63,24 +63,33 @@ enum MVDLocalSeatCatalog {
 
 /// Mirrors the Android TrainingPayload without embedding operational data.
 struct MVDTrainingPayload: Codable, Identifiable {
-    var id: String { "\(aircraftNose)-\(ataChapter)-\(partName)" }
+    var id: String { recordId.isEmpty ? "\(aircraftNose)-\(ataChapter)-\(partName)" : recordId }
+    var recordId: String = ""
     var aircraftNose: String = "N/A"
     var model: String = "N/A"
     var customerCode: String = "DEMO"
     var manualType: String = "AMM"
     var ataChapter: String = "N/A"
+    var subAta: String = ""
+    var unit: String = ""
+    var item: String = ""
     var partName: String = "Sanitized component"
     var faultCode: String = ""
     var matMessage: String = ""
     var eicasMessage: String = ""
+    var eicasLevel: String = ""
     var pinpointLink: String = ""
     var trainingProcedureLink: String = ""
+    var pageNumber: String = ""
     var isRii: Bool = false
     var riiLink: String = ""
     var isLmp: Bool = false
     var lmpLink: String = ""
     var isEtops: Bool = false
+    var isGpm: Bool = false
     var etopsLink: String = ""
+    var isEo: Bool = false
+    var checkLink: String = ""
     var isEo: Bool = false
     var eoLink: String = ""
     var isAadr: Bool = false
