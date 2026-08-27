@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import Foundation
+import UIKit
 
 // MARK: - Sanitized MVD session
 
@@ -350,6 +351,7 @@ struct TrainingView: View {
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importedPhotoNames: [String] = []
     @State private var photoStatus = ""
+    @State private var showCamera = false
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         let limited = Array(items.prefix(10))
@@ -373,11 +375,29 @@ struct TrainingView: View {
         }
     }
 
+    private func saveCapturedImage(_ image: UIImage) {
+        guard let data = image.jpegData(compressionQuality: 0.9) else { return }
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TrainingData", isDirectory: true)
+            .appendingPathComponent(session.nose, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let index = importedPhotoNames.count + 1
+        let destination = folder.appendingPathComponent("camera-photo-\(index).jpg")
+        try? data.write(to: destination, options: .atomic)
+        importedPhotoNames.append("camera-photo-\(index)")
+        photoStatus = "Camera photo staged locally for \(session.nose)."
+    }
+
     var body: some View {
         Form {
             Section("AI TRAINING CENTER") { Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green); Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")") }
             Section("EDIT EXISTING DATA") { TextField("PASTE JSON FILENAME TO EDIT", text: .constant("")); Button("LOAD") { } }
             Section("PHOTO LABELING (MAX 10)") {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { showCamera = true } label: {
+                        Label("CAPTURE WITH CAMERA", systemImage: "camera")
+                    }
+                }
                 PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 10, matching: .images) {
                     Label("SELECT PHOTOS", systemImage: "photo.on.rectangle.angled")
                 }
@@ -406,6 +426,40 @@ struct TrainingView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.appBackground)
+        .sheet(isPresented: $showCamera) {
+            CameraPicker { image in
+                if let image { saveCapturedImage(image) }
+                showCamera = false
+            }
+        }
+    }
+}
+
+private struct CameraPicker: UIViewControllerRepresentable {
+    let onImage: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onImage: onImage) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        picker.allowsEditing = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let onImage: (UIImage?) -> Void
+
+        init(onImage: @escaping (UIImage?) -> Void) { self.onImage = onImage }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey : Any]) {
+            onImage(info[.originalImage] as? UIImage)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { onImage(nil) }
     }
 }
 
