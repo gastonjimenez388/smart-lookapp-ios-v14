@@ -24,16 +24,24 @@ final class MVDLocalStore: ObservableObject {
     /// Reads only files already present on the iPad. Nothing is uploaded and the
     /// directory structure remains the Android-compatible search hierarchy.
     func loadPrivateTrainingIndex() {
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("TrainingData", isDirectory: true)
-        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
         var imported: [MVDTrainingPayload] = []
-        for case let url as URL in enumerator where url.pathExtension.lowercased() == "json" {
-            guard let data = try? Data(contentsOf: url) else { continue }
-            if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
-                imported.append(contentsOf: values)
-            } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
-                imported.append(value)
+        let roots = [
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("TrainingData", isDirectory: true),
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("TrainingData", isDirectory: true)
+        ]
+        for root in roots {
+            guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { continue }
+            for case let url as URL in enumerator where url.pathExtension.lowercased() == "json" {
+                guard let data = try? Data(contentsOf: url) else { continue }
+                if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
+                    imported.append(contentsOf: values)
+                } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
+                    imported.append(value)
+                } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
+                    imported.append(value.asPayload(manualType: url.deletingLastPathComponent().lastPathComponent))
+                }
             }
         }
         let importedIDs = Set(imported.map(\.id))
@@ -98,6 +106,69 @@ final class MVDLocalStore: ObservableObject {
         if let data = try? JSONEncoder().encode(training) {
             try? data.write(to: folder.appendingPathComponent("training-index.json"), options: .atomic)
         }
+    }
+}
+
+/// Local compatibility adapter for the Android TrainingPayload JSON shape.
+/// Every property is optional so older Android records remain readable when a
+/// field was introduced in a later version.
+private struct MVDAndroidTrainingRecord: Decodable {
+    let ucid: String?
+    let recordId: String?
+    let customerCode: String?
+    let employeeId: String?
+    let aircraftNose: String?
+    let model: String?
+    let partName: String?
+    let ataChapter: String?
+    let subAta: String?
+    let unit: String?
+    let item: String?
+    let faultCode: String?
+    let matMessage: String?
+    let eicasMessage: String?
+    let eicasLevel: String?
+    let pinpointLink: String?
+    let trainingProcedureLink: String?
+    let pageNumber: String?
+    let isRii: Bool?
+    let isLmp: Bool?
+    let isEtops: Bool?
+    let isAadr: Bool?
+    let isGpm: Bool?
+    let isEo: Bool?
+    let checkLink: String?
+    let description: String?
+    let imageFiles: [String]?
+    let labeledName: String?
+
+    func asPayload(manualType: String) -> MVDTrainingPayload {
+        MVDTrainingPayload(
+            recordId: recordId ?? ucid ?? UUID().uuidString,
+            aircraftNose: aircraftNose ?? "N/A",
+            model: model ?? "N/A",
+            customerCode: customerCode ?? "DEMO",
+            manualType: manualType.uppercased(),
+            ataChapter: ataChapter ?? "N/A",
+            subAta: subAta ?? "",
+            partName: partName ?? labeledName ?? "Imported component",
+            faultCode: faultCode ?? "",
+            matMessage: matMessage ?? "",
+            eicasMessage: eicasMessage ?? "",
+            eicasLevel: eicasLevel ?? "",
+            pinpointLink: pinpointLink ?? "",
+            trainingProcedureLink: trainingProcedureLink ?? "",
+            pageNumber: pageNumber ?? "",
+            isRii: isRii ?? false,
+            isLmp: isLmp ?? false,
+            isEtops: isEtops ?? false,
+            isAadr: isAadr ?? false,
+            isGpm: isGpm ?? false,
+            isEo: isEo ?? false,
+            checkLink: checkLink ?? "",
+            description: description ?? "",
+            imageFiles: imageFiles ?? []
+        )
     }
 }
 
