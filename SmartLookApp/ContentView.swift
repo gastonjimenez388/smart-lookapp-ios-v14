@@ -146,7 +146,7 @@ struct MainShell: View {
                     SearchView(session: session, store: store)
                         .tabItem { Label("Search", systemImage: "magnifyingglass") }
                         .tag(1)
-                    TrainingView(session: session)
+                    TrainingView(session: session, store: store)
                         .tabItem { Label("Training", systemImage: "brain.head.profile") }
                         .tag(2)
                     AuditView(session: session, store: store)
@@ -353,6 +353,7 @@ struct SearchResult: View {
 
 struct TrainingView: View {
     let session: MVDSession
+    @ObservedObject var store: MVDLocalStore
     @State private var partName = ""
     @State private var faultCode = ""
     @State private var page = ""
@@ -449,7 +450,21 @@ struct TrainingView: View {
             Section("SAFETY CRITICAL ITEMS") {
                 Toggle("RII", isOn: $rii); Toggle("LMP", isOn: $lmp); Toggle("ETOPS", isOn: $etops)
             }
-            Button { saved = true } label: { Label("SAVE ALL & COMPRESS DATA", systemImage: "externaldrive.badge.checkmark") }
+            Button {
+                store.saveTraining(MVDTrainingPayload(
+                    aircraftNose: session.nose,
+                    model: session.aircraft?.model ?? "N/A",
+                    customerCode: session.aircraft?.customer ?? "DEMO",
+                    manualType: "AMM",
+                    ataChapter: faultCode.isEmpty ? "N/A" : faultCode,
+                    partName: partName.isEmpty ? "Sanitized component" : partName,
+                    faultCode: faultCode,
+                    eicasMessage: eicas,
+                    description: description.isEmpty ? "Local MVD training record" : description,
+                    imageFiles: importedPhotoNames
+                ))
+                saved = true
+            } label: { Label("SAVE ALL & COMPRESS DATA", systemImage: "externaldrive.badge.checkmark") }
             if saved { Text("Sanitized training record staged locally.").foregroundStyle(.green) }
         }
         .scrollContentBackground(.hidden)
