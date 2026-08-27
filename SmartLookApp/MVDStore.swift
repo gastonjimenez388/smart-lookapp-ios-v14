@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import NaturalLanguage
 
 /// Android v12.2 visual ranking contract. Lower values are better distances.
 enum MVDVisualSearchFormula {
@@ -243,12 +242,8 @@ private struct MVDAndroidTrainingRecord: Decodable {
 /// It is deterministic, has no network dependency, and is safe for sanitized MVD data.
 private enum MVDLocalEmbedding {
     static let dimensions = 32
-    private static let systemEnglishEmbedding = NLEmbedding.sentenceEmbedding(for: .english)
 
     static func vector(for text: String) -> [Double] {
-        if let vector = systemEnglishEmbedding?.vector(for: text), !vector.isEmpty {
-            return vector
-        }
         return fallbackVector(for: text)
     }
 
@@ -272,3 +267,4 @@ private enum MVDLocalEmbedding {
         return dot / (left * right)
     }
 }
+
