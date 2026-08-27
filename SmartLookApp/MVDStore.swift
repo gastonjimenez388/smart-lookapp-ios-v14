@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// Local-only store. Real AA resources are imported later into Application Support;
 /// this fixture is intentionally sanitized and contains no aircraft data.
