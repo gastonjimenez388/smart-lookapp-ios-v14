@@ -31,13 +31,43 @@ final class MVDLocalStore: ObservableObject {
         ]
         let queries = [eicas, fim, maint].filter { !$0.isEmpty }
         guard !queries.isEmpty else { return 1 }
-        return queries.reduce(0) { total, query in
+        let lexicalScore = queries.reduce(0) { total, query in
             total + (fields.contains { $0.contains(query) } ? 1 : 0)
         }
+        let itemVector = MVDLocalEmbedding.vector(for: fields.joined(separator: " "))
+        let queryVector = MVDLocalEmbedding.vector(for: queries.joined(separator: " "))
+        let localSimilarity = Int(MVDLocalEmbedding.cosine(itemVector, queryVector) * 10)
+        return lexicalScore * 10 + localSimilarity
     }
 
     func toggleAudit(id: String) {
         guard let index = audit.firstIndex(where: { $0.id == id }) else { return }
         audit[index].isDone.toggle()
+    }
+}
+
+/// Small offline vector fingerprint used until a Core ML embedding model is added.
+/// It is deterministic, has no network dependency, and is safe for sanitized MVD data.
+private enum MVDLocalEmbedding {
+    static let dimensions = 32
+
+    static func vector(for text: String) -> [Double] {
+        var result = Array(repeating: 0.0, count: dimensions)
+        let tokens = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        for token in tokens {
+            var hash = 5381
+            for scalar in token.unicodeScalars { hash = ((hash << 5) &+ hash) &+ Int(scalar.value) }
+            let index = abs(hash) % dimensions
+            result[index] += 1.0
+        }
+        return result
+    }
+
+    static func cosine(_ lhs: [Double], _ rhs: [Double]) -> Double {
+        let dot = zip(lhs, rhs).reduce(0) { $0 + ($1.0 * $1.1) }
+        let left = sqrt(lhs.reduce(0) { $0 + ($1 * $1) })
+        let right = sqrt(rhs.reduce(0) { $0 + ($1 * $1) })
+        guard left > 0, right > 0 else { return 0 }
+        return dot / (left * right)
     }
 }
