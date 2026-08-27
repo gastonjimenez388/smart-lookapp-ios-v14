@@ -5,6 +5,7 @@ import UIKit
 import Vision
 import ImageIO
 import AVFoundation
+import CoreImage
 
 // MARK: - Sanitized MVD session
 
@@ -777,13 +778,42 @@ private struct ImageExtractionView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Accept") {
-                        let size = image.size
-                        let crop = CGRect(x: size.width * rect.minX, y: size.height * rect.minY,
-                                          width: size.width * rect.width, height: size.height * rect.height)
-                        if let cg = image.cgImage?.cropping(to: crop) { onAccept(UIImage(cgImage: cg)) }
+                        if let extracted = MVDImageExtractor.extract(image) {
+                            onAccept(extracted)
+                        } else {
+                            let size = image.size
+                            let crop = CGRect(x: size.width * rect.minX, y: size.height * rect.minY,
+                                              width: size.width * rect.width, height: size.height * rect.height)
+                            if let cg = image.cgImage?.cropping(to: crop) { onAccept(UIImage(cgImage: cg)) }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+private enum MVDImageExtractor {
+    static func extract(_ image: UIImage) -> UIImage? {
+        guard #available(iOS 17.0, *), let cgImage = image.cgImage else { return nil }
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+        do {
+            try handler.perform([request])
+            guard let observation = request.results?.first,
+                  let mask = try? observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler) else { return nil }
+            let source = CIImage(cgImage: cgImage)
+            let maskImage = CIImage(cvPixelBuffer: mask)
+            let background = CIImage(color: .black).cropped(to: source.extent)
+            let output = source.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: background,
+                kCIInputMaskImageKey: maskImage
+            ])
+            let context = CIContext()
+            guard let result = context.createCGImage(output, from: output.extent) else { return nil }
+            return UIImage(cgImage: result, scale: image.scale, orientation: image.imageOrientation)
+        } catch {
+            return nil
         }
     }
 }
