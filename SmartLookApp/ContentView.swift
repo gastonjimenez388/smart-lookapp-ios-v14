@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // MARK: - Sanitized MVD session
 
@@ -345,12 +346,31 @@ struct TrainingView: View {
     @State private var lmp = false
     @State private var etops = false
     @State private var saved = false
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var importedPhotoNames: [String] = []
+
+    private func importPhotos(_ items: [PhotosPickerItem]) {
+        let limited = Array(items.prefix(10))
+        importedPhotoNames = limited.indices.map { "local-photo-\($0 + 1)" }
+    }
 
     var body: some View {
         Form {
             Section("AI TRAINING CENTER") { Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green); Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")") }
             Section("EDIT EXISTING DATA") { TextField("PASTE JSON FILENAME TO EDIT", text: .constant("")); Button("LOAD") { } }
-            Section("PHOTO LABELING (MAX 10)") { Button { } label: { Label("SELECT PHOTOS", systemImage: "photo.on.rectangle.angled") }; Text("Camera and local photo import will be connected in the next module.").font(.caption).foregroundStyle(.secondary) }
+            Section("PHOTO LABELING (MAX 10)") {
+                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 10, matching: .images) {
+                    Label("SELECT PHOTOS", systemImage: "photo.on.rectangle.angled")
+                }
+                .onChange(of: selectedPhotos) { _, newItems in importPhotos(newItems) }
+                if importedPhotoNames.isEmpty {
+                    Text("Photos remain local to this device in this MVD step.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(importedPhotoNames, id: \.self) { name in
+                        Text(name).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             Section("MANUAL LINKS QUEUE") { TextField("PASTE BOEING LINK", text: .constant("")); HStack { TextField("ATA", text: .constant("")); TextField("SUB-ATA", text: .constant("")) }; Button("ADD TO QUEUE (+)") { } }
             Section("GENERAL INFORMATION") {
                 TextField("PART NAME", text: $partName)
