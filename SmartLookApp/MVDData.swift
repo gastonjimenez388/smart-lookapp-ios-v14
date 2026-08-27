@@ -90,7 +90,6 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var etopsLink: String = ""
     var isEo: Bool = false
     var checkLink: String = ""
-    var isEo: Bool = false
     var eoLink: String = ""
     var isAadr: Bool = false
     var aadrLink: String = ""
