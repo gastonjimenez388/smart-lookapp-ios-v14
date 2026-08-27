@@ -368,7 +368,8 @@ struct TrainingView: View {
                     savedCount += 1
                 }
             }
-            await MainActor.run { photoStatus = "\(savedCount) photo(s) staged locally for \(session.nose)." }
+            let finalCount = savedCount
+            await MainActor.run { photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)." }
         }
     }
 
