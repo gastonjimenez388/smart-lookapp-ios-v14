@@ -46,3 +46,86 @@ struct MVDAuditItem: Codable, Identifiable {
     var imageFiles: [String]
     var originClient: String
 }
+
+enum MVDAuthRole: String, Codable {
+    case admin = "ADMIN"
+    case moc = "MOC"
+    case manager = "MANAGER"
+    case trainer = "TRAINER"
+    case mechanic = "MECH"
+}
+
+struct MVDAuthResult {
+    let role: MVDAuthRole
+    let firstName: String
+}
+
+/// Demo-only authentication mirror. Production credentials must stay local/private.
+enum MVDLocalAuth {
+    static func authenticate(employeeID: String, password: String) -> MVDAuthResult? {
+        let id = employeeID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let pass = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (id, pass) {
+        case ("trainer1", "trainer1"): return MVDAuthResult(role: .trainer, firstName: "Gaston")
+        case ("trainer2", "trainer2"): return MVDAuthResult(role: .trainer, firstName: "Jon")
+        default: return nil
+        }
+    }
+}
+
+enum MVDCMMLocationDomain: String, Codable {
+    case none = "NONE"
+    case seat = "SEAT"
+    case galley = "GALLEY"
+    case lavatory = "LAVATORY"
+    case flightDeck = "FLIGHT_DECK"
+    case attendantStation = "ATTENDANT_STATION"
+    case stowageBin = "STOWAGE_BIN"
+    case emergencyEquipment = "EMERGENCY_EQUIPMENT"
+}
+
+struct MVDCMMLocationSelection: Codable {
+    let domain: MVDCMMLocationDomain
+    let location: String
+}
+
+struct MVDSeatMapEntry: Codable, Identifiable {
+    let id = UUID()
+    let fromRow: Int
+    let toRow: Int
+    let positions: Set<String>
+    let cabinClass: String
+    let cmmNumber: String?
+
+    func contains(seat: String) -> Bool {
+        let normalized = seat.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let digits = normalized.prefix { $0.isNumber }
+        let column = String(normalized.drop { $0.isNumber })
+        guard let row = Int(digits), !column.isEmpty else { return false }
+        return row >= fromRow && row <= toRow && positions.contains(column)
+    }
+}
+
+struct MVDLocationConfiguration: Codable, Identifiable {
+    let id = UUID()
+    let manufacturer: String
+    let aircraftModel: String
+    let nose: String
+    let seats: [MVDSeatMapEntry]
+    let attendantStations: [String]
+}
+
+/// Resolver boundary for private local configuration files. No positions are invented here.
+enum MVDLocationData {
+    static func configuration(manufacturer: String, model: String, nose: String) -> MVDLocationConfiguration? {
+        guard manufacturer.caseInsensitiveCompare("Boeing") == .orderedSame,
+              model.replacingOccurrences(of: " ", with: "-").caseInsensitiveCompare("B777-200") == .orderedSame,
+              nose.uppercased() == "7AD" else { return nil }
+        return MVDLocationConfiguration(manufacturer: "Boeing", aircraftModel: "B777-200", nose: "7AD", seats: [], attendantStations: ["L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4"])
+    }
+
+    static func resolveCMM(for selection: MVDCMMLocationSelection, configuration: MVDLocationConfiguration) -> String? {
+        guard selection.domain == .seat else { return nil }
+        return configuration.seats.first { $0.contains(seat: selection.location) }?.cmmNumber
+    }
+}
