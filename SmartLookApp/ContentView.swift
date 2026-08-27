@@ -362,7 +362,7 @@ struct TrainingView: View {
                 PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 10, matching: .images) {
                     Label("SELECT PHOTOS", systemImage: "photo.on.rectangle.angled")
                 }
-                .onChange(of: selectedPhotos) { _, newItems in importPhotos(newItems) }
+                .onChange(of: selectedPhotos) { newItems in importPhotos(newItems) }
                 if importedPhotoNames.isEmpty {
                     Text("Photos remain local to this device in this MVD step.").font(.caption).foregroundStyle(.secondary)
                 } else {
