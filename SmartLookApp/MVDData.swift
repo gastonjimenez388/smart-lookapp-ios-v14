@@ -135,7 +135,11 @@ enum MVDLocalFleetCatalog {
         result += aircraft(["300","301","302","303","304","305","306","313"], model: "A321-253NY", customer: "AA", manufacturer: "Airbus", training: "A321NY")
         result += aircraft(Array(400...474).map(String.init), model: "A321-253NX", customer: "AA", manufacturer: "Airbus", training: "A321NX")
         result += aircraft(Array(950...959).map(String.init), model: "A321-253N", customer: "AA", manufacturer: "Airbus", training: "A321N")
-        var a321: [String] = []`r`n        a321 += (784...799).map(String.init)`r`n        a321 += (850...910).map(String.init)`r`n        a321 += (928...934).map(String.init)`r`n        a321 += (986...998).map(String.init)
+        var a321: [String] = []
+        a321 += (784...799).map(String.init)
+        a321 += (850...910).map(String.init)
+        a321 += (928...934).map(String.init)
+        a321 += (986...998).map(String.init)
         result += aircraft(a321, model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321")
         result += aircraft(Array(279...293).map(String.init), model: "A330-243", customer: "AA", manufacturer: "Airbus", training: "A330")
         return result
