@@ -8,6 +8,8 @@
 /* Begin PBXBuildFile section */
 		A00000000000000000000001 /* SmartLookAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000011 /* SmartLookAppApp.swift */; };
 		A00000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000012 /* ContentView.swift */; };
+		A00000000000000000000003 /* MVDData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000014 /* MVDData.swift */; };
+		A00000000000000000000004 /* MVDStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000015 /* MVDStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -15,6 +17,8 @@
 		A00000000000000000000011 /* SmartLookAppApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartLookAppApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000012 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A00000000000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A00000000000000000000014 /* MVDData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MVDData.swift; sourceTree = "<group>"; };
+		A00000000000000000000015 /* MVDStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MVDStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -40,7 +44,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A00000000000000000000041 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000041 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
