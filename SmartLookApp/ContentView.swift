@@ -1,30 +1,394 @@
 import SwiftUI
 
+// MARK: - Sanitized MVD session
+
+struct MVDSampleAircraft: Identifiable {
+    let id = UUID()
+    let nose: String
+    let model: String
+    let customer: String
+}
+
+private let sampleFleet = [
+    MVDSampleAircraft(nose: "7LA", model: "B777-300", customer: "AA"),
+    MVDSampleAircraft(nose: "7LB", model: "B777-300", customer: "AA"),
+    MVDSampleAircraft(nose: "7AA", model: "B777-200", customer: "AA"),
+    MVDSampleAircraft(nose: "2001", model: "B777-200", customer: "UA")
+]
+
+struct MVDSession {
+    var employeeID = "224170"
+    var station = "CLT"
+    var role = "MOC"
+    var nose = "7LA"
+    var aircraft: MVDSampleAircraft? { sampleFleet.first { $0.nose == nose } }
+}
+
 struct ContentView: View {
+    @State private var session: MVDSession?
+
+    var body: some View {
+        Group {
+            if let session {
+                MainShell(session: session)
+            } else {
+                LoginView { session = $0 }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Login
+
+struct LoginView: View {
+    let onLogin: (MVDSession) -> Void
+    @State private var employeeID = ""
+    @State private var nose = ""
+    @State private var station = ""
+    @State private var password = ""
+    @State private var error: String?
+
+    private let stations = ["CLT", "DFW", "EZE", "GIG", "GRU", "JFK", "LHR", "MIA", "PHI", "SCL"]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Image(systemName: "airplane.circle.fill")
+                    .font(.system(size: 82))
+                    .foregroundStyle(.blue)
+                    .padding(.top, 28)
+
+                Text("Smart Lookapp")
+                    .font(.system(size: 30, weight: .heavy))
+                Text("AI-POWERED FLEET MAINTENANCE")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.blue)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("ACCESS CONTROL", systemImage: "person.badge.key.fill")
+                        .font(.headline.weight(.bold))
+
+                    TextField("Employee ID", text: $employeeID)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+
+                    TextField("Nose Number", text: $nose)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.characters)
+
+                    Picker("Station", selection: $station) {
+                        Text("Select station").tag("")
+                        ForEach(stations, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+
+                    SecureField("Password", text: $password)
+                        .textFieldStyle(.roundedBorder)
+
+                    if let error {
+                        Text(error)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.red)
+                    }
+
+                    Button("LOGIN") {
+                        let cleanNose = nose.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                        guard !employeeID.isEmpty, !cleanNose.isEmpty, !station.isEmpty, !password.isEmpty else {
+                            error = "Complete Employee ID, Nose Number, Station and Password."
+                            return
+                        }
+                        guard sampleFleet.contains(where: { $0.nose == cleanNose }) else {
+                            error = "Nose not found in the sanitized MVD fleet."
+                            return
+                        }
+                        onLogin(MVDSession(employeeID: employeeID, station: station, role: "MOC", nose: cleanNose))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(20)
+                .background(Color(red: 0.09, green: 0.11, blue: 0.15), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08)))
+            }
+            .padding(22)
+        }
+        .background(Color(red: 0.05, green: 0.07, blue: 0.09).ignoresSafeArea())
+    }
+}
+
+// MARK: - Header and navigation shell
+
+struct MainShell: View {
+    @State var session: MVDSession
+    @State private var selectedTab = 0
+    @State private var showFleet = false
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                Image(systemName: "checkmark.shield")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
-
-                Text("SmartLookApp iOS")
-                    .font(.title2.weight(.semibold))
-
-                Text("Sanitized pipeline validation build")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-
-                Label("No operational data loaded", systemImage: "lock.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                AppHeader(session: session) { showFleet = true }
+                TabView(selection: $selectedTab) {
+                    DashboardView(session: session, selectedTab: $selectedTab)
+                        .tabItem { Label("Dashboard", systemImage: "square.grid.2x2.fill") }
+                        .tag(0)
+                    SearchView(session: session)
+                        .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                        .tag(1)
+                    TrainingView(session: session)
+                        .tabItem { Label("Training", systemImage: "brain.head.profile") }
+                        .tag(2)
+                    AuditView(session: session)
+                        .tabItem { Label("Audit", systemImage: "checklist") }
+                        .tag(3)
+                }
             }
-            .padding()
-            .navigationTitle("MVD")
+            .sheet(isPresented: $showFleet) {
+                FleetSelector(session: session) { chosen in
+                    session.nose = chosen.nose
+                    showFleet = false
+                }
+                .presentationDetents([.medium, .large])
+            }
         }
     }
 }
 
-#Preview {
-    ContentView()
+struct AppHeader: View {
+    let session: MVDSession
+    let onFleet: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("SMART LOOKAPP").font(.system(size: 14, weight: .black))
+                    Text(session.role).font(.system(size: 9, weight: .bold)).padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(.red, in: RoundedRectangle(cornerRadius: 4))
+                }
+                Text("AERONEXARES MAINTENANCE SYSTEMS")
+                    .font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Label(session.employeeID, systemImage: "person.circle").font(.system(size: 10, weight: .bold))
+                    Label(session.station, systemImage: "location.fill").font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(action: onFleet) {
+                VStack(spacing: 2) {
+                    Text(session.nose).font(.system(size: 21, weight: .black)).foregroundStyle(.blue)
+                    Text("FLEET ▾").font(.system(size: 9, weight: .black)).foregroundStyle(.white)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.blue.opacity(0.5)))
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Color(red: 0.05, green: 0.07, blue: 0.09))
+    }
 }
+
+struct FleetSelector: View {
+    let session: MVDSession
+    let onSelect: (MVDSampleAircraft) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var filtered: [MVDSampleAircraft] { sampleFleet.filter { query.isEmpty || $0.nose.localizedCaseInsensitiveContains(query) || $0.model.localizedCaseInsensitiveContains(query) } }
+
+    var body: some View {
+        NavigationStack {
+            List(filtered) { aircraft in
+                Button { onSelect(aircraft) } label: {
+                    HStack {
+                        Text(aircraft.nose).font(.headline).foregroundStyle(.blue)
+                        VStack(alignment: .leading) { Text(aircraft.model); Text(aircraft.customer).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                        if aircraft.nose == session.nose { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                    }
+                }
+            }
+            .searchable(text: $query, prompt: "Search Nose (UA, DL, AF, LH, AA)...")
+            .navigationTitle("AIRCRAFT SELECTOR")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+
+// MARK: - Dashboard
+
+struct DashboardView: View {
+    let session: MVDSession
+    @Binding var selectedTab: Int
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("AI ENGINE STATUS").sectionTitle()
+                HStack {
+                    Label("LOCAL / READY", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+                    Spacer()
+                    Text("Sanitized MVD").font(.caption).foregroundStyle(.secondary)
+                }
+                .card()
+
+                Text("CORE OPERATIONS").sectionTitle()
+                ActionButton(title: "AI Training", icon: "brain.head.profile", color: .blue) { selectedTab = 2 }
+                ActionButton(title: "Visual Intelligence Search", icon: "camera.viewfinder", color: .blue) { selectedTab = 1 }
+                ActionButton(title: "Audit Checklist", icon: "checklist", color: .purple) { selectedTab = 3 }
+
+                Text("MANAGEMENT & ANALYTICS").sectionTitle()
+                ActionButton(title: "MOC Control Panel", icon: "antenna.radiowaves.left.and.right", color: .orange) { }
+                ActionButton(title: "System Performance", icon: "chart.bar.xaxis", color: .orange) { }
+
+                Text("SYSTEM UTILITIES").sectionTitle()
+                HStack { Label("Fleet", systemImage: "airplane"); Spacer(); Text(session.aircraft?.model ?? "Unknown").foregroundStyle(.secondary) }
+                    .card()
+            }
+            .padding(16)
+        }
+        .background(Color.appBackground)
+    }
+}
+
+struct ActionButton: View {
+    let title: String
+    let icon: String
+    let color: Color
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).font(.headline.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.borderedProminent).tint(color).controlSize(.large)
+    }
+}
+
+// MARK: - Search
+
+struct SearchView: View {
+    let session: MVDSession
+    @State private var eicas = ""
+    @State private var fim = ""
+    @State private var maint = ""
+    @State private var manual = "AMM"
+    @State private var resultShown = false
+    private let manuals = ["AMM", "AIPC", "WDM", "FIM", "CMM"]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("VISUAL INTELLIGENCE SEARCH").font(.title3.weight(.black))
+                Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").foregroundStyle(.secondary)
+                HStack { ForEach(manuals, id: \.self) { item in Button(item) { manual = item }.buttonStyle(.borderedProminent).tint(manual == item ? .blue : .gray) } }
+                TextField("EICAS MESSAGE", text: $eicas).textFieldStyle(.roundedBorder)
+                TextField("FIM CODE (XX-XX-XX)", text: $fim).textFieldStyle(.roundedBorder)
+                TextField("MAINT MSG (XX-XXXX)", text: $maint).textFieldStyle(.roundedBorder)
+                Button { resultShown = true } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                if resultShown { SearchResult(manual: manual, eicas: eicas, fim: fim, maint: maint) }
+            }
+            .padding(16)
+        }
+        .background(Color.appBackground)
+    }
+}
+
+struct SearchResult: View {
+    let manual: String
+    let eicas: String
+    let fim: String
+    let maint: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
+            Text("ATA 33-42").font(.title2.weight(.black))
+            Text("Sanitized component match").font(.headline).foregroundStyle(.blue)
+            Text("Manual: \(manual) • EICAS: \(eicas.isEmpty ? "—" : eicas)")
+            Text("FIM: \(fim.isEmpty ? "—" : fim) • MAINT: \(maint.isEmpty ? "—" : maint)").foregroundStyle(.secondary)
+            Link(destination: URL(string: "https://example.com/sanitized-boeing-link")!) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
+        }
+        .card()
+    }
+}
+
+// MARK: - Training
+
+struct TrainingView: View {
+    let session: MVDSession
+    @State private var partName = ""
+    @State private var faultCode = ""
+    @State private var page = ""
+    @State private var eicas = ""
+    @State private var level = ""
+    @State private var description = ""
+    @State private var rii = false
+    @State private var lmp = false
+    @State private var etops = false
+    @State private var saved = false
+
+    var body: some View {
+        Form {
+            Section("AI TRAINING CENTER") { Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green); Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")") }
+            Section("EDIT EXISTING DATA") { TextField("PASTE JSON FILENAME TO EDIT", text: .constant("")); Button("LOAD") { } }
+            Section("PHOTO LABELING (MAX 10)") { Button { } label: { Label("SELECT PHOTOS", systemImage: "photo.on.rectangle.angled") }; Text("Camera and local photo import will be connected in the next module.").font(.caption).foregroundStyle(.secondary) }
+            Section("MANUAL LINKS QUEUE") { TextField("PASTE BOEING LINK", text: .constant("")); HStack { TextField("ATA", text: .constant("")); TextField("SUB-ATA", text: .constant("")) }; Button("ADD TO QUEUE (+)") { } }
+            Section("GENERAL INFORMATION") {
+                TextField("PART NAME", text: $partName)
+                HStack { TextField("FAULT CODE", text: $faultCode); TextField("PAGE #", text: $page) }
+                HStack { TextField("EICAS MESSAGE", text: $eicas); TextField("LEVEL", text: $level) }
+                TextField("DESCRIPTION / NOTES", text: $description, axis: .vertical).lineLimit(2...5)
+            }
+            Section("SAFETY CRITICAL ITEMS") {
+                Toggle("RII", isOn: $rii); Toggle("LMP", isOn: $lmp); Toggle("ETOPS", isOn: $etops)
+            }
+            Button { saved = true } label: { Label("SAVE ALL & COMPRESS DATA", systemImage: "externaldrive.badge.checkmark") }
+            if saved { Text("Sanitized training record staged locally.").foregroundStyle(.green) }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.appBackground)
+    }
+}
+
+// MARK: - Audit
+
+struct AuditView: View {
+    let session: MVDSession
+    @State private var client = "AA"
+    @State private var checks = [false, false, true, false]
+    private let items = [("33-42-001", "Wiring panel reference"), ("33-42-002", "Light assembly"), ("22-31-003", "Air conditioning valve"), ("24-10-004", "Power distribution")]
+
+    var body: some View {
+        List {
+            Section {
+                HStack { Text("AUDIT CHECKLIST").font(.headline.weight(.black)); Spacer(); Picker("Client", selection: $client) { Text("AA").tag("AA"); Text("DEMO").tag("DEMO") }.labelsHidden() }
+            }
+            Section("INDEX • PART NAME • DONE") {
+                ForEach(items.indices, id: \.self) { index in
+                    HStack { Text(items[index].0).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(items[index].1).font(.subheadline); Spacer(); Image(systemName: checks[index] ? "checkmark.square.fill" : "square").foregroundStyle(checks[index] ? .green : .secondary) }
+                        .contentShape(Rectangle()).onTapGesture { checks[index].toggle() }
+                }
+            }
+            Section { Text("Selected aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").font(.caption).foregroundStyle(.secondary) }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.appBackground)
+    }
+}
+
+private extension View {
+    func card() -> some View { self.padding(14).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12)) }
+    func sectionTitle() -> some View { self.font(.caption.weight(.bold)).foregroundStyle(.secondary) }
+}
+
+private extension Color {
+    static let appBackground = Color(red: 0.05, green: 0.07, blue: 0.09)
+}
+
+#Preview { ContentView() }
