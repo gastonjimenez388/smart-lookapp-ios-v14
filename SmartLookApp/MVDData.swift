@@ -108,7 +108,7 @@ enum MVDLocalFleetCatalog {
         }
     }
 
-    static let all: [MVDFleetAircraft] = {
+    private static func makeAll() -> [MVDFleetAircraft] {
         var result: [MVDFleetAircraft] = []
         result += aircraft(b777200AA, model: "B777-200", customer: "AA", training: "B777-200ER")
         result += aircraft(b777300AA, model: "B777-300", customer: "AA", training: "B777-300ER")
@@ -123,7 +123,9 @@ enum MVDLocalFleetCatalog {
         result += aircraft((784...799).map(String.init) + (850...910).map(String.init) + (928...934).map(String.init) + (986...998).map(String.init), model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321")
         result += aircraft(Array(279...293).map(String.init), model: "A330-243", customer: "AA", manufacturer: "Airbus", training: "A330")
         return result
-    }()
+    }
+
+    static let all: [MVDFleetAircraft] = makeAll()
 
     static let demo = all
 
