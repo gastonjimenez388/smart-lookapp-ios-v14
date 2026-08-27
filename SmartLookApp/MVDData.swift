@@ -20,16 +20,94 @@ struct MVDFleetAircraft: Codable, Identifiable, Hashable {
     let nose: String
     let model: String
     let customer: String
+    let manufacturer: String
+    let folderPath: String
+    let trainingPath: String
+    let riiLink: String
+    let lmp: String
+    let lmpLink: String
+    let etopsLink: String
+    let eoLink: String
+
+    init(nose: String, model: String, customer: String, manufacturer: String = "Boeing",
+         folderPath: String = "", trainingPath: String = "", riiLink: String = "",
+         lmp: String = "LMP-DEFAULT", lmpLink: String = "", etopsLink: String = "", eoLink: String = "") {
+        self.nose = nose; self.model = model; self.customer = customer; self.manufacturer = manufacturer
+        self.folderPath = folderPath; self.trainingPath = trainingPath; self.riiLink = riiLink
+        self.lmp = lmp; self.lmpLink = lmpLink; self.etopsLink = etopsLink; self.eoLink = eoLink
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case nose, model, customer, customerCode, manufacturer, folderPath, trainingPath
+        case riiLink, lmp, lmpLink, etopsLink, eoLink
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            nose: try values.decode(String.self, forKey: .nose),
+            model: try values.decode(String.self, forKey: .model),
+            customer: (try values.decodeIfPresent(String.self, forKey: .customer))
+                ?? (try values.decodeIfPresent(String.self, forKey: .customerCode)) ?? "DEMO",
+            manufacturer: try values.decodeIfPresent(String.self, forKey: .manufacturer) ?? "Boeing",
+            folderPath: try values.decodeIfPresent(String.self, forKey: .folderPath) ?? "",
+            trainingPath: try values.decodeIfPresent(String.self, forKey: .trainingPath) ?? "",
+            riiLink: try values.decodeIfPresent(String.self, forKey: .riiLink) ?? "",
+            lmp: try values.decodeIfPresent(String.self, forKey: .lmp) ?? "LMP-DEFAULT",
+            lmpLink: try values.decodeIfPresent(String.self, forKey: .lmpLink) ?? "",
+            etopsLink: try values.decodeIfPresent(String.self, forKey: .etopsLink) ?? "",
+            eoLink: try values.decodeIfPresent(String.self, forKey: .eoLink) ?? ""
+        )
+    }
 }
 
 enum MVDLocalFleetCatalog {
-    static let demo: [MVDFleetAircraft] = [
-        .init(nose: "7LA", model: "B777-300", customer: "AA"),
-        .init(nose: "7LB", model: "B777-300", customer: "AA"),
-        .init(nose: "7AA", model: "B777-200", customer: "AA"),
-        .init(nose: "7AD", model: "B777-200", customer: "AA"),
-        .init(nose: "2001", model: "B777-200", customer: "UA")
-    ]
+    private static let root = "/sdcard/SMART LOOKAPP/app_resources"
+
+    private static let b777200AA = "7AA 7AB 7AC 7AD 7AE 7AF 7AG 7AH 7AJ 7AK 7AL 7AM 7AN 7AP 7AR 7AS 7AT 7AU 7AV 7AW 7AX 7AY 7BA 7BB 7BC 7BD 7BE 7BF 7BG 7BH 7BJ 7BK 7BL 7BM 7BN 7BP 7BR 7BS 7BT 7BU 7BV 7BW 7BX 7BY 7CA 7CB 7CC".split(separator: " ").map(String.init)
+    private static let b777300AA = "7LA 7LB 7LC 7LD 7LE 7LF 7LG 7LH 7LJ 7LK 7LL 7LM 7LN 7LP 7LR 7LS 7LT 7LU 7LV 7LW".split(separator: " ").map(String.init)
+    private static let b7878AA = "8AA 8AB 8AC 8AD 8AE 8AF 8AG 8AH 8AJ 8AK 8AL 8AM 8AN 8AP 8AR 8AS 8AT 8AU 8AV 8AW 8AX 8AY 8BA 8BB 8BC 8BD 8BE 8BF 8BG 8BH 8BJ 8BK 8BL 8BM 8BN 8BP 8BR".split(separator: " ").map(String.init)
+    private static let b7879AA = "8LA 8LB 8LC 8LD 8LE 8LF 8LG 8LH 8LJ 8LK 8LL 8LM 8LN 8LP 8LR 8LS 8LT 8LU 8LV 8LW 8LX 8LY 8MA 8MB 8MC 8MD 8ME 8MF 8MG 8MH 8MJ 8MK 8ML 8MM 8MN 8MP 8MR 8MS 8MT 8MU 8MV 8MW 8MX 8MY 8NA 8NB 8NC 8ND 8NE 8NF 8NG 8NH".split(separator: " ").map(String.init)
+
+    private static func aircraft(_ noses: [String], model: String, customer: String, manufacturer: String = "Boeing", training: String) -> [MVDFleetAircraft] {
+        noses.map { MVDFleetAircraft(nose: $0, model: model, customer: customer, manufacturer: manufacturer,
+                                     folderPath: "\(root)/\(manufacturer)/\(training)",
+                                     trainingPath: "\(root)/TrainingData/\(manufacturer)/\(training)") }
+    }
+
+    private static func b737823() -> [String] {
+        let first = Array("ABCDEFGHJKLMNP")
+        let second = Array("ABCDEFGHJKLMNPRSTUVWXY")
+        return first.flatMap { a in
+            let allowed = a == "P" ? second.filter { $0 <= "X" } : second
+            return allowed.map { "3\(a)\($0)" }
+        }
+    }
+
+    private static func b737Max8() -> [String] {
+        let pattern = Array("ABCDEFGHJKLMNPRSTUVWXY")
+        return Array("RSTUV").flatMap { prefix in
+            let suffix: [String] = prefix == "R" ? ["RA"] + pattern.filter { $0 >= "H" }.map(String.init)
+                : prefix == "V" ? Array("ABCDE").map(String.init) : pattern.map(String.init)
+            return suffix.map { "3\(prefix)\($0)" }
+        }
+    }
+
+    static let all: [MVDFleetAircraft] =
+        aircraft(b777200AA, model: "B777-200", customer: "AA", training: "B777-200ER") +
+        aircraft(b777300AA, model: "B777-300", customer: "AA", training: "B777-300ER") +
+        aircraft(b7878AA, model: "B787-8", customer: "AA", training: "B787-8") +
+        aircraft(b7879AA, model: "B787-9", customer: "AA", training: "B787-9") +
+        aircraft(b737823(), model: "B737-823", customer: "AA", training: "B737-800") +
+        aircraft(b737Max8(), model: "B737-MAX8", customer: "AA", training: "B737-MAX8") +
+        aircraft(Array(1...32).map { String(format: "%03d", $0) }, model: "A319-115", customer: "AA", manufacturer: "Airbus", training: "A319") +
+        aircraft(["300","301","302","303","304","305","306","313"], model: "A321-253NY", customer: "AA", manufacturer: "Airbus", training: "A321NY") +
+        aircraft(Array(400...474).map(String.init), model: "A321-253NX", customer: "AA", manufacturer: "Airbus", training: "A321NX") +
+        aircraft(Array(950...959).map(String.init), model: "A321-253N", customer: "AA", manufacturer: "Airbus", training: "A321N") +
+        aircraft((784...799).map(String.init) + (850...910).map(String.init) + (928...934).map(String.init) + (986...998).map(String.init), model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321") +
+        aircraft(Array(279...293).map(String.init), model: "A330-243", customer: "AA", manufacturer: "Airbus", training: "A330")
+
+    static let demo = all
 
     static func load() -> [MVDFleetAircraft] {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -38,7 +116,9 @@ enum MVDLocalFleetCatalog {
         guard let data = try? Data(contentsOf: url),
               let manifest = try? JSONDecoder().decode(MVDPrivateFleetManifest.self, from: data),
               !manifest.aircraft.isEmpty else { return demo }
-        return manifest.aircraft.sorted { $0.nose.localizedStandardCompare($1.nose) == .orderedAscending }
+        let aaAircraft = manifest.aircraft.filter { $0.customer.uppercased() == "AA" }
+        guard !aaAircraft.isEmpty else { return demo }
+        return aaAircraft.sorted { $0.nose.localizedStandardCompare($1.nose) == .orderedAscending }
     }
 }
 
@@ -67,13 +147,13 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var recordId: String = ""
     var aircraftNose: String = "N/A"
     var model: String = "N/A"
-    var customerCode: String = "DEMO"
+    var customerCode: String = ""
     var manualType: String = "AMM"
     var ataChapter: String = "N/A"
     var subAta: String = ""
     var unit: String = ""
     var item: String = ""
-    var partName: String = "Sanitized component"
+    var partName: String = ""
     var faultCode: String = ""
     var matMessage: String = ""
     var eicasMessage: String = ""
@@ -93,8 +173,22 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var eoLink: String = ""
     var isAadr: Bool = false
     var aadrLink: String = ""
-    var description: String = "No description available"
+    var description: String = ""
     var imageFiles: [String] = []
+
+    /// First real web document link, matching Android's extractDocumentUrl().
+    var documentURL: URL? {
+        [pinpointLink, trainingProcedureLink, checkLink, riiLink, lmpLink, etopsLink, eoLink, aadrLink]
+            .compactMap { raw in
+                guard let match = raw.range(of: #"https?://[^\s)\]]+"#, options: .regularExpression) else { return nil }
+                return URL(string: String(raw[match]).replacingOccurrences(of: "\\&", with: "&"))
+            }.first
+    }
+
+    var relatedDocumentURL: URL? {
+        guard let match = description.range(of: #"https?://[^\s)\]]+"#, options: .regularExpression) else { return nil }
+        return URL(string: String(description[match]).replacingOccurrences(of: "\\&", with: "&"))
+    }
 }
 
 struct MVDTrainingLink: Codable, Identifiable {

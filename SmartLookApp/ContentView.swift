@@ -20,6 +20,16 @@ struct MVDSession {
     var aircraft: MVDSampleAircraft? { sampleFleet.first { $0.nose == nose } }
 }
 
+private struct MVDLogo: View {
+    var body: some View {
+        Image("SmartLookAppLogo")
+            .resizable()
+            .scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.18)))
+    }
+}
+
 struct ContentView: View {
     @State private var session: MVDSession?
 
@@ -50,10 +60,9 @@ struct LoginView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                Image(systemName: "airplane.circle.fill")
-                    .font(.system(size: 82))
-                    .foregroundStyle(.blue)
-                    .padding(.top, 28)
+                MVDLogo()
+                    .frame(width: 170, height: 170)
+                    .padding(.top, 18)
 
                 Text("Smart Lookapp")
                     .font(.system(size: 30, weight: .heavy))
@@ -117,7 +126,7 @@ struct LoginView: View {
             }
             .padding(22)
         }
-        .background(Color(red: 0.05, green: 0.07, blue: 0.09).ignoresSafeArea())
+        .background(MVDTheme.background.ignoresSafeArea())
     }
 }
 
@@ -148,6 +157,7 @@ struct MainShell: View {
                         .tag(3)
                 }
             }
+            .background(MVDTheme.background.ignoresSafeArea())
             .sheet(isPresented: $showFleet) {
                 FleetSelector(session: session) { chosen in
                     session.nose = chosen.nose
@@ -194,7 +204,7 @@ struct AppHeader: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Color(red: 0.05, green: 0.07, blue: 0.09))
+        .background(MVDTheme.background)
     }
 }
 
@@ -257,7 +267,7 @@ struct DashboardView: View {
             }
             .padding(16)
         }
-        .background(Color.appBackground)
+        .background(MVDTheme.background.ignoresSafeArea())
     }
 }
 
@@ -285,20 +295,62 @@ struct SearchView: View {
     @State private var manual = "AMM"
     @State private var resultShown = false
     @State private var results: [MVDTrainingPayload] = []
+    @State private var searchStatus = ""
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var sourceImage: UIImage?
     @State private var extractedImage: UIImage?
     @State private var showCamera = false
     @State private var showExtractor = false
     @State private var imageStatus = "No image selected"
-    private let manuals = ["AMM", "AIPC", "WDM", "FIM", "CMM"]
+    private var manuals: [String] {
+        var values = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE"]
+        if session.aircraft?.model.contains("777-300") == true {
+            values.append("AARD-300")
+        } else {
+            values.append("AARD-200")
+        }
+        return values
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                MVDLogo().frame(width: 72, height: 72)
                 Text("VISUAL INTELLIGENCE SEARCH").font(.title3.weight(.black))
                 Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").foregroundStyle(.secondary)
+                HStack {
+                    Label("LOCAL TRAINING: \(store.training.count) RECORDS", systemImage: "externaldrive.fill")
+                        .font(.caption.weight(.bold)).foregroundStyle(.green)
+                    Spacer()
+                    Button("RELOAD") { store.loadPrivateTrainingIndex() }
+                        .font(.caption.weight(.bold)).buttonStyle(.bordered)
+                }
                 Text("IMAGE SEARCH / EXTRACTION").sectionTitle()
+                Group {
+                    if let sourceImage {
+                        HStack(alignment: .top, spacing: 10) {
+                            MVDImagePreview(title: "ORIGINAL", image: sourceImage)
+                            if let extractedImage {
+                                MVDImagePreview(title: "EXTRACTED PIECE", image: extractedImage)
+                            } else {
+                                VStack(spacing: 8) {
+                                    Text("EXTRACTED PIECE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(Color.black.opacity(0.55))
+                                        .overlay(Text("Tap EXTRACT PIECE").font(.caption).foregroundStyle(.secondary))
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 300)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 320)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.black.opacity(0.55))
+                            .frame(maxWidth: .infinity, minHeight: 320)
+                            .overlay(Text("PHOTO PREVIEW\nCAMERA OR PHOTO LIBRARY").multilineTextAlignment(.center).foregroundStyle(.secondary))
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.blue.opacity(0.65), lineWidth: 1))
                 HStack {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         Button { showCamera = true } label: { Label("CAMERA", systemImage: "camera") }
@@ -307,39 +359,60 @@ struct SearchView: View {
                     PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 1, matching: .images) {
                         Label("PHOTO LIBRARY", systemImage: "photo.on.rectangle")
                     }.buttonStyle(.bordered)
-                }
-                if let image = extractedImage ?? sourceImage {
-                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 190)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    HStack {
-                        Text(imageStatus).font(.caption).foregroundStyle(.green)
-                        Spacer()
+                    if sourceImage != nil {
                         Button("EXTRACT PIECE") { showExtractor = true }.buttonStyle(.borderedProminent)
                     }
-                } else {
-                    Text("Select a photo or open the native iPad camera.").font(.caption).foregroundStyle(.secondary)
                 }
-                HStack { ForEach(manuals, id: \.self) { item in Button(item) { manual = item }.buttonStyle(.borderedProminent).tint(manual == item ? .blue : .gray) } }
-                TextField("EICAS MESSAGE", text: $eicas).textFieldStyle(.roundedBorder)
-                TextField("FIM CODE (XX-XX-XX)", text: $fim).textFieldStyle(.roundedBorder)
-                TextField("MAINT MSG (XX-XXXX)", text: $maint).textFieldStyle(.roundedBorder)
+                Text(imageStatus).font(.caption).foregroundStyle(.green)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 8)], spacing: 8) {
+                    ForEach(manuals, id: \.self) { item in
+                        Button(item) { manual = item }
+                            .buttonStyle(.borderedProminent)
+                            .tint(manual == item ? .blue : .gray)
+                    }
+                }
+                TextField("EICAS MESSAGE", text: $eicas)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .onChange(of: eicas) { value in eicas = value.uppercased() }
+                TextField("FIM CODE (XX-XX-XX)", text: Binding(
+                    get: { fim }, set: { fim = MVDSearchFormatter.fim($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                TextField("MAINT MSG (XX-XXXX)", text: Binding(
+                    get: { maint }, set: { maint = MVDSearchFormatter.maint($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
                 Button {
-                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual)
+                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose)
+                    searchStatus = results.isEmpty
+                        ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose)
+                            ? "NOT FOUND IN \(manual)"
+                            : (store.hasTraining(for: manual, nose: session.nose) ? "NO RESULTS FOUND" : "FOLDER NOT FOUND"))
+                        : "MATCH FOUND"
                     resultShown = true
                 } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && extractedImage == nil)
                 if resultShown {
                     if let first = results.first {
-                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint, store: store)
+                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint, store: store, status: searchStatus)
                     } else {
-                        Text("NO LOCAL MATCHES").font(.headline).foregroundStyle(.secondary).card()
+                        Text(searchStatus).font(.headline).foregroundStyle(searchStatus == "FOLDER NOT FOUND" ? .red : .yellow).card()
                     }
                 }
             }
             .padding(16)
         }
-        .background(Color.appBackground)
+        .background(MVDTheme.background.ignoresSafeArea())
+        .onChange(of: session.nose) { _ in
+            if manual.hasPrefix("AARD") { manual = "AMM" }
+        }
         .onChange(of: selectedPhotos) { items in
             guard let item = items.first else { return }
             Task {
@@ -366,6 +439,47 @@ struct SearchView: View {
     }
 }
 
+private struct MVDImagePreview: View {
+    let title: String
+    let image: UIImage
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(title).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity, minHeight: 300, maxHeight: 430)
+                .background(Color.black)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private enum MVDSearchFormatter {
+    /// Mirrors Android v12.2: eight alphanumeric characters, separators after positions 3 and 6.
+    static func fim(_ value: String) -> String {
+        format(value, maximum: 8, separatorAfter: [3, 6])
+    }
+
+    /// Mirrors Android v12.2: seven alphanumeric characters, separator after position 2.
+    static func maint(_ value: String) -> String {
+        format(value, maximum: 7, separatorAfter: [2])
+    }
+
+    private static func format(_ value: String, maximum: Int, separatorAfter: Set<Int>) -> String {
+        let characters = value.filter { $0.isLetter || $0.isNumber }
+            .uppercased().prefix(maximum)
+        var result = ""
+        for (index, character) in characters.enumerated() {
+            if separatorAfter.contains(index) { result.append("-") }
+            result.append(character)
+        }
+        return result
+    }
+}
+
 struct SearchResult: View {
     let payload: MVDTrainingPayload
     let manual: String
@@ -373,20 +487,25 @@ struct SearchResult: View {
     let fim: String
     let maint: String
     @ObservedObject var store: MVDLocalStore
+    let status: String
     @State private var isSpeaking = false
     @State private var feedback: Bool?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
-            Text("ATA \(payload.ataChapter)").font(.title2.weight(.black))
-            Text(payload.partName).font(.headline).foregroundStyle(.blue)
-            Text("Manual: \(payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
+            Text("ATA \(payload.ataChapter.isEmpty ? "—" : payload.ataChapter)\(payload.subAta.isEmpty ? "" : "-\(payload.subAta)")").font(.title2.weight(.black))
+            if !payload.partName.isEmpty { Text(payload.partName).font(.headline).foregroundStyle(.blue) }
+            Text("Manual: \(payload.manualType.isEmpty ? "—" : payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
             Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode) • MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
-            if let url = URL(string: payload.pinpointLink.isEmpty ? payload.trainingProcedureLink : payload.pinpointLink), url.scheme != nil {
-                Link(destination: url) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
+            if let url = payload.documentURL {
+                Link(destination: url) { Label("OPEN DOCUMENT", systemImage: "link") }
             } else {
                 Label("DOCUMENT LINK NOT AVAILABLE", systemImage: "link.slash").foregroundStyle(.secondary)
             }
+            if let related = payload.relatedDocumentURL {
+                Link(destination: related) { Label("RELATED DOCUMENT / CHECK LINK", systemImage: "link") }.foregroundStyle(.green)
+            }
+            Text(status).font(.caption.weight(.bold)).foregroundStyle(status == "MATCH FOUND" ? .green : .yellow)
             HStack {
                 Text("Was this result useful?").font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -479,7 +598,11 @@ struct TrainingView: View {
 
     var body: some View {
         Form {
-            Section("AI TRAINING CENTER") { Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green); Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")") }
+            Section("AI TRAINING CENTER") {
+                MVDLogo().frame(width: 72, height: 72)
+                Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green)
+                Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")")
+            }
             Section("EDIT EXISTING DATA") { TextField("PASTE JSON FILENAME TO EDIT", text: .constant("")); Button("LOAD") { } }
             Section("PHOTO LABELING (MAX 10)") {
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -547,7 +670,7 @@ struct TrainingView: View {
             if saved { Text("Sanitized training record staged locally.").foregroundStyle(.green) }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.appBackground)
+        .background(MVDTheme.background.ignoresSafeArea())
         .sheet(isPresented: $showCamera) {
             CameraPicker { image in
                 if let image { saveCapturedImage(image) }
@@ -680,7 +803,7 @@ struct AuditView: View {
             Section { Text("Selected aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").font(.caption).foregroundStyle(.secondary) }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.appBackground)
+        .background(MVDTheme.background.ignoresSafeArea())
     }
 }
 
@@ -689,8 +812,18 @@ private extension View {
     func sectionTitle() -> some View { self.font(.caption.weight(.bold)).foregroundStyle(.secondary) }
 }
 
-private extension Color {
-    static let appBackground = Color(red: 0.05, green: 0.07, blue: 0.09)
+private enum MVDTheme {
+    /// Dark graphite/metal treatment matching the Android v12.2 visual language.
+    static let background = LinearGradient(
+        colors: [
+            Color(red: 0.19, green: 0.21, blue: 0.23),
+            Color(red: 0.10, green: 0.12, blue: 0.14),
+            Color(red: 0.16, green: 0.17, blue: 0.18),
+            Color(red: 0.07, green: 0.08, blue: 0.09)
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
 }
 
 #Preview { ContentView() }

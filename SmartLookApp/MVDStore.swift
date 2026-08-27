@@ -2,12 +2,29 @@ import Foundation
 import Combine
 import NaturalLanguage
 
+/// Android v12.2 visual ranking contract. Lower values are better distances.
+enum MVDVisualSearchFormula {
+    static let contextWeight = 0.40
+    static let extractedWeight = 0.60
+    static let legacyWeight = 0.35
+    static let embeddingWeight = 0.65
+
+    static func combinedVisualDistance(context: Double, extracted: Double) -> Double {
+        context * contextWeight + extracted * extractedWeight
+    }
+
+    static func finalDistance(visual: Double, embedding: Double?) -> Double {
+        guard let embedding else { return visual }
+        return visual * legacyWeight + embedding * embeddingWeight
+    }
+}
+
 /// Local-only store. Real AA resources are imported later into Application Support;
 /// this fixture is intentionally sanitized and contains no aircraft data.
 final class MVDLocalStore: ObservableObject {
-    @Published private(set) var training: [MVDTrainingPayload] = [
-        MVDTrainingPayload(aircraftNose: "7LA", model: "B777-300", customerCode: "DEMO", manualType: "AMM", ataChapter: "33-42", partName: "Sanitized light assembly", faultCode: "33-42-00", eicasMessage: "DEMO LIGHT", pinpointLink: "https://example.com/sanitized-boeing-link", description: "Sanitized MVD fixture for local search validation")
-    ]
+    /// Search results must come from private TrainingData imported on the iPad.
+    /// Keeping this empty prevents a demo fixture from being presented as a real match.
+    @Published private(set) var training: [MVDTrainingPayload] = []
 
     @Published private(set) var audit: [MVDAuditItem] = [
         MVDAuditItem(id: "DEMO-33-42-001", ucid: "33-42-001", title: "Sanitized light assembly", isDone: false, boeingLink: "https://example.com/sanitized-boeing-link", manualRef: "AMM 33-42", imageFiles: [], originClient: "DEMO"),
@@ -49,15 +66,68 @@ final class MVDLocalStore: ObservableObject {
         training.append(contentsOf: imported)
     }
 
+    func search(eicas: String, fim: String, maint: String, manual: String, nose: String) -> [MVDTrainingPayload] {
+        let e = normalized(eicas)
+        let f = normalized(fim)
+        let m = normalized(maint)
+        let selectedManual = normalizedManual(manual)
+        let selectedNose = normalized(nose)
+
+        // Android's text flow is field-specific. It does not rank arbitrary
+        // metadata and it never falls through to an old image search.
+        let scoped = training.filter { item in
+            (selectedManual.isEmpty || normalizedManual(item.manualType) == selectedManual) &&
+            (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose)
+        }
+        if !e.isEmpty {
+            return scoped.filter { normalized($0.eicasMessage).contains(e) }
+        }
+        if !f.isEmpty {
+            guard f.count >= 2 else { return [] }
+            return scoped.filter { normalized($0.faultCode) == f }
+        }
+        if !m.isEmpty {
+            guard m.count >= 2 else { return [] }
+            return scoped.filter { normalized($0.matMessage) == m || normalized($0.description) == m }
+        }
+        return []
+    }
+
+    func hasTraining(for manual: String, nose: String) -> Bool {
+        let wantedManual = normalizedManual(manual)
+        let wantedNose = normalized(nose)
+        return training.contains {
+            normalizedManual($0.manualType) == wantedManual && normalized($0.aircraftNose) == wantedNose
+        }
+    }
+
+    func hasMatchOutsideManual(eicas: String, fim: String, maint: String, manual: String, nose: String) -> Bool {
+        let e = normalized(eicas)
+        let f = normalized(fim)
+        let m = normalized(maint)
+        let selectedManual = normalizedManual(manual)
+        let selectedNose = normalized(nose)
+        return training.contains { item in
+            guard normalized(item.aircraftNose) == selectedNose,
+                  normalizedManual(item.manualType) != selectedManual else { return false }
+            if !e.isEmpty { return normalized(item.eicasMessage).contains(e) }
+            if !f.isEmpty { return normalized(item.faultCode) == f }
+            if !m.isEmpty { return normalized(item.matMessage) == m || normalized(item.description) == m }
+            return false
+        }
+    }
+
+    /// Compatibility overload for non-search callers.
     func search(eicas: String, fim: String, maint: String, manual: String) -> [MVDTrainingPayload] {
-        let e = eicas.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let f = fim.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let m = maint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return training.filter { item in
-            manual.isEmpty || item.manualType.caseInsensitiveCompare(manual) == .orderedSame
-        }.filter { item in
-            e.isEmpty && f.isEmpty && m.isEmpty || relevance(of: item, eicas: e, fim: f, maint: m) > 0
-        }.sorted { relevance(of: $0, eicas: e, fim: f, maint: m) > relevance(of: $1, eicas: e, fim: f, maint: m) }
+        search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: "")
+    }
+
+    private func normalized(_ value: String) -> String {
+        value.uppercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    private func normalizedManual(_ value: String) -> String {
+        value.uppercased().filter { $0.isLetter || $0.isNumber }
     }
 
     func registerSearchFeedback(for payload: MVDTrainingPayload, positive: Bool) {
@@ -76,10 +146,7 @@ final class MVDLocalStore: ObservableObject {
     }
 
     private func relevance(of item: MVDTrainingPayload, eicas: String, fim: String, maint: String) -> Int {
-        let fields = [
-            item.eicasMessage.lowercased(), item.faultCode.lowercased(), item.matMessage.lowercased(),
-            item.partName.lowercased(), item.ataChapter.lowercased(), item.description.lowercased()
-        ]
+        let fields = [item.eicasMessage.lowercased(), item.faultCode.lowercased(), item.matMessage.lowercased()]
         let queries = [eicas, fim, maint].filter { !$0.isEmpty }
         guard !queries.isEmpty else { return 1 }
         let lexicalScore = queries.reduce(0) { total, query in
@@ -147,11 +214,11 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.recordId = recordId ?? ucid ?? UUID().uuidString
         result.aircraftNose = aircraftNose ?? "N/A"
         result.model = model ?? "N/A"
-        result.customerCode = customerCode ?? "DEMO"
+        result.customerCode = customerCode ?? ""
         result.manualType = manualType.uppercased()
         result.ataChapter = ataChapter ?? "N/A"
         result.subAta = subAta ?? ""
-        result.partName = partName ?? labeledName ?? "Imported component"
+        result.partName = partName ?? labeledName ?? ""
         result.faultCode = faultCode ?? ""
         result.matMessage = matMessage ?? ""
         result.eicasMessage = eicasMessage ?? ""
