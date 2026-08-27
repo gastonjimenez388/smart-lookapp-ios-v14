@@ -66,8 +66,13 @@ enum MVDLocalAuth {
         let id = employeeID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let pass = password.trimmingCharacters(in: .whitespacesAndNewlines)
         switch (id, pass) {
+        case ("admin@smartlookapp.com", "admin123"): return MVDAuthResult(role: .admin, firstName: "Admin")
+        case ("224170", "moc1"): return MVDAuthResult(role: .moc, firstName: "Dave")
+        case ("224160", "manager1"): return MVDAuthResult(role: .manager, firstName: "Adrian")
         case ("trainer1", "trainer1"): return MVDAuthResult(role: .trainer, firstName: "Gaston")
         case ("trainer2", "trainer2"): return MVDAuthResult(role: .trainer, firstName: "Jon")
+        case ("224150", "user1"): return MVDAuthResult(role: .mechanic, firstName: "Gaston")
+        case ("224140", "user2"): return MVDAuthResult(role: .mechanic, firstName: "Mechanic")
         default: return nil
         }
     }
