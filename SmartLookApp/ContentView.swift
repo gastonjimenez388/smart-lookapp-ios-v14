@@ -756,6 +756,10 @@ private struct ImageExtractionView: View {
     let onAccept: (UIImage) -> Void
     let onCancel: () -> Void
     @State private var rect = CGRect(x: 0.18, y: 0.18, width: 0.64, height: 0.64)
+    @State private var dragStartRect: CGRect?
+    @State private var resizeStartRect: CGRect?
+    @State private var isProcessing = false
+    @State private var extractionMessage = "Move the box over the piece, then tap EXTRACT SILHOUETTE"
 
     var body: some View {
         NavigationStack {
@@ -763,31 +767,52 @@ private struct ImageExtractionView: View {
                 ZStack {
                     Color.black
                     Image(uiImage: image).resizable().scaledToFit()
-                    Rectangle().stroke(.cyan, lineWidth: 3)
+                    Rectangle().fill(.cyan.opacity(0.08)).contentShape(Rectangle()).overlay(Rectangle().stroke(.cyan, lineWidth: 3))
                         .frame(width: proxy.size.width * rect.width, height: proxy.size.height * rect.height)
                         .position(x: proxy.size.width * (rect.minX + rect.width / 2), y: proxy.size.height * (rect.minY + rect.height / 2))
                         .gesture(DragGesture().onChanged { value in
-                            let w = rect.width, h = rect.height
-                            rect.origin.x = min(max(value.location.x / proxy.size.width - w / 2, 0), 1 - w)
-                            rect.origin.y = min(max(value.location.y / proxy.size.height - h / 2, 0), 1 - h)
-                        })
+                            if dragStartRect == nil { dragStartRect = rect }
+                            guard let start = dragStartRect else { return }
+                            rect.origin.x = min(max(start.minX + value.translation.width / proxy.size.width, 0), 1 - rect.width)
+                            rect.origin.y = min(max(start.minY + value.translation.height / proxy.size.height, 0), 1 - rect.height)
+                        }.onEnded { _ in dragStartRect = nil })
+                    Circle().fill(.cyan).frame(width: 24, height: 24).overlay(Circle().stroke(.white, lineWidth: 2))
+                        .position(x: proxy.size.width * rect.maxX, y: proxy.size.height * rect.maxY)
+                        .gesture(DragGesture().onChanged { value in
+                            if resizeStartRect == nil { resizeStartRect = rect }
+                            guard let start = resizeStartRect else { return }
+                            let newWidth = min(max(start.width + value.translation.width / proxy.size.width, 0.12), 1 - start.minX)
+                            let newHeight = min(max(start.height + value.translation.height / proxy.size.height, 0.12), 1 - start.minY)
+                            rect.size = CGSize(width: newWidth, height: newHeight)
+                        }.onEnded { _ in resizeStartRect = nil })
+                    if isProcessing { ProgressView().tint(.white).scaleEffect(1.5) }
                 }
             }
-            .navigationTitle("EXTRACT PIECE")
+            .navigationTitle("EXTRACT SILHOUETTE")
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    Text(extractionMessage).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
+                    Button {
+                        isProcessing = true
+                        extractionMessage = "Segmenting piece…"
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let extracted = MVDImageExtractor.extract(image)
+                            DispatchQueue.main.async {
+                                isProcessing = false
+                                if let extracted {
+                                    extractionMessage = "Silhouette extracted on black background"
+                                    onAccept(extracted)
+                                } else {
+                                    extractionMessage = "Could not segment automatically; adjust the box and retry"
+                                }
+                            }
+                        }
+                    } label: { Label("EXTRACT SILHOUETTE", systemImage: "wand.and.stars") }
+                    .buttonStyle(.borderedProminent).disabled(isProcessing)
+                }.padding().background(.black.opacity(0.82))
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Accept") {
-                        if let extracted = MVDImageExtractor.extract(image) {
-                            onAccept(extracted)
-                        } else {
-                            let size = image.size
-                            let crop = CGRect(x: size.width * rect.minX, y: size.height * rect.minY,
-                                              width: size.width * rect.width, height: size.height * rect.height)
-                            if let cg = image.cgImage?.cropping(to: crop) { onAccept(UIImage(cgImage: cg)) }
-                        }
-                    }
-                }
             }
         }
     }
