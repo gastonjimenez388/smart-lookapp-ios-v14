@@ -44,11 +44,12 @@ struct MVDFleetAircraft: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let primaryCustomer = try values.decodeIfPresent(String.self, forKey: .customer)
+        let legacyCustomer = try values.decodeIfPresent(String.self, forKey: .customerCode)
         self.init(
             nose: try values.decode(String.self, forKey: .nose),
             model: try values.decode(String.self, forKey: .model),
-            customer: (try values.decodeIfPresent(String.self, forKey: .customer))
-                ?? (try values.decodeIfPresent(String.self, forKey: .customerCode)) ?? "DEMO",
+            customer: primaryCustomer ?? legacyCustomer ?? "DEMO",
             manufacturer: try values.decodeIfPresent(String.self, forKey: .manufacturer) ?? "Boeing",
             folderPath: try values.decodeIfPresent(String.self, forKey: .folderPath) ?? "",
             trainingPath: try values.decodeIfPresent(String.self, forKey: .trainingPath) ?? "",
@@ -100,12 +101,12 @@ enum MVDLocalFleetCatalog {
     }
 
     private static func b737Max8() -> [String] {
-        let pattern = Array("ABCDEFGHJKLMNPRSTUVWXY")
-        return Array("RSTUV").flatMap { prefix in
-            let suffix: [String] = prefix == "R" ? ["RA"] + pattern.filter { $0 >= "H" }.map(String.init)
-                : prefix == "V" ? Array("ABCDE").map(String.init) : pattern.map(String.init)
-            return suffix.map { "3\(prefix)\($0)" }
-        }
+        let pattern = Array("ABCDEFGHJKLMNPRSTUVWXY").map(String.init)
+        var result: [String] = []
+        result += ["3RRA"] + pattern.filter { $0 >= "H" }.map { "3R\($0)" }
+        for prefix in ["S", "T", "U"] { result += pattern.map { "3\(prefix)\($0)" } }
+        result += Array("ABCDE").map { "3V\($0)" }
+        return result
     }
 
     private static func makeAll() -> [MVDFleetAircraft] {
@@ -120,7 +121,8 @@ enum MVDLocalFleetCatalog {
         result += aircraft(["300","301","302","303","304","305","306","313"], model: "A321-253NY", customer: "AA", manufacturer: "Airbus", training: "A321NY")
         result += aircraft(Array(400...474).map(String.init), model: "A321-253NX", customer: "AA", manufacturer: "Airbus", training: "A321NX")
         result += aircraft(Array(950...959).map(String.init), model: "A321-253N", customer: "AA", manufacturer: "Airbus", training: "A321N")
-        result += aircraft((784...799).map(String.init) + (850...910).map(String.init) + (928...934).map(String.init) + (986...998).map(String.init), model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321")
+        let a321 = (784...799).map(String.init) + (850...910).map(String.init) + (928...934).map(String.init) + (986...998).map(String.init)
+        result += aircraft(a321, model: "A321-231", customer: "AA", manufacturer: "Airbus", training: "A321")
         result += aircraft(Array(279...293).map(String.init), model: "A330-243", customer: "AA", manufacturer: "Airbus", training: "A330")
         return result
     }
