@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import Foundation
 
 // MARK: - Sanitized MVD session
 
@@ -348,10 +349,27 @@ struct TrainingView: View {
     @State private var saved = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importedPhotoNames: [String] = []
+    @State private var photoStatus = ""
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         let limited = Array(items.prefix(10))
         importedPhotoNames = limited.indices.map { "local-photo-\($0 + 1)" }
+        photoStatus = "Preparing local photo storage…"
+        Task {
+            let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("TrainingData", isDirectory: true)
+                .appendingPathComponent(session.nose, isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var savedCount = 0
+            for (index, item) in limited.enumerated() {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    let destination = folder.appendingPathComponent("local-photo-\(index + 1).jpg")
+                    try? data.write(to: destination, options: .atomic)
+                    savedCount += 1
+                }
+            }
+            await MainActor.run { photoStatus = "\(savedCount) photo(s) staged locally for \(session.nose)." }
+        }
     }
 
     var body: some View {
@@ -369,6 +387,7 @@ struct TrainingView: View {
                     ForEach(importedPhotoNames, id: \.self) { name in
                         Text(name).font(.caption).foregroundStyle(.secondary)
                     }
+                    Text(photoStatus).font(.caption).foregroundStyle(.green)
                 }
             }
             Section("MANUAL LINKS QUEUE") { TextField("PASTE BOEING LINK", text: .constant("")); HStack { TextField("ATA", text: .constant("")); TextField("SUB-ATA", text: .constant("")) }; Button("ADD TO QUEUE (+)") { } }
