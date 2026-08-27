@@ -189,6 +189,9 @@ struct AppHeader: View {
                     Label(session.station, systemImage: "location.fill").font(.system(size: 10, weight: .bold))
                 }
                 .foregroundStyle(.secondary)
+                Text("\(session.aircraft?.model ?? "N/A") • \(session.aircraft?.customer ?? "DEMO")")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             Button(action: onFleet) {
