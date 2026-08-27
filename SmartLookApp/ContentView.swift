@@ -2,6 +2,8 @@ import SwiftUI
 import PhotosUI
 import Foundation
 import UIKit
+import Vision
+import ImageIO
 
 // MARK: - Sanitized MVD session
 
@@ -351,6 +353,7 @@ struct TrainingView: View {
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importedPhotoNames: [String] = []
     @State private var photoStatus = ""
+    @State private var extractedText = ""
     @State private var showCamera = false
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
@@ -363,15 +366,22 @@ struct TrainingView: View {
                 .appendingPathComponent(session.nose, isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var savedCount = 0
+            var extractedParts: [String] = []
             for (index, item) in limited.enumerated() {
                 if let data = try? await item.loadTransferable(type: Data.self) {
                     let destination = folder.appendingPathComponent("local-photo-\(index + 1).jpg")
                     try? data.write(to: destination, options: .atomic)
+                    let text = await MVDLocalExtraction.text(from: data)
+                    if !text.isEmpty { extractedParts.append(text) }
                     savedCount += 1
                 }
             }
             let finalCount = savedCount
-            await MainActor.run { photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)." }
+            let finalText = extractedParts.joined(separator: " ")
+            await MainActor.run {
+                extractedText = finalText
+                photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)."
+            }
         }
     }
 
@@ -409,6 +419,11 @@ struct TrainingView: View {
                         Text(name).font(.caption).foregroundStyle(.secondary)
                     }
                     Text(photoStatus).font(.caption).foregroundStyle(.green)
+                    if !extractedText.isEmpty {
+                        Text("AI EXTRACTED (LOCAL OCR): \(extractedText)")
+                            .font(.caption)
+                            .foregroundStyle(.blue)
+                    }
                 }
             }
             Section("MANUAL LINKS QUEUE") { TextField("PASTE BOEING LINK", text: .constant("")); HStack { TextField("ATA", text: .constant("")); TextField("SUB-ATA", text: .constant("")) }; Button("ADD TO QUEUE (+)") { } }
@@ -460,6 +475,26 @@ private struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { onImage(nil) }
+    }
+}
+
+private enum MVDLocalExtraction {
+    static func text(from data: Data) async -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return "" }
+
+        return await withCheckedContinuation { continuation in
+            let request = VNRecognizeTextRequest { request, _ in
+                let observations = request.results as? [VNRecognizedTextObservation] ?? []
+                let text = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+                continuation.resume(returning: text)
+            }
+            request.recognitionLevel = .fast
+            request.usesLanguageCorrection = false
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            }
+        }
     }
 }
 
