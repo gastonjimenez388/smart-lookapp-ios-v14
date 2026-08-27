@@ -17,6 +17,7 @@ struct MVDSampleAircraft: Identifiable {
 
 private let sampleFleet = [
     MVDSampleAircraft(nose: "7LA", model: "B777-300", customer: "AA"),
+    MVDSampleAircraft(nose: "7AD", model: "B777-200", customer: "AA"),
     MVDSampleAircraft(nose: "7LB", model: "B777-300", customer: "AA"),
     MVDSampleAircraft(nose: "7AA", model: "B777-200", customer: "AA"),
     MVDSampleAircraft(nose: "2001", model: "B777-200", customer: "UA")
@@ -107,11 +108,15 @@ struct LoginView: View {
                             error = "Complete Employee ID, Nose Number, Station and Password."
                             return
                         }
-                        guard sampleFleet.contains(where: { $0.nose == cleanNose }) else {
-                            error = "Nose not found in the sanitized MVD fleet."
+                        guard let auth = MVDLocalAuth.authenticate(employeeID: employeeID, password: password) else {
+                            error = "Authentication failed for this MVD demo account."
                             return
                         }
-                        onLogin(MVDSession(employeeID: employeeID, station: station, role: "MOC", nose: cleanNose))
+                        guard sampleFleet.contains(where: { $0.nose == cleanNose }) else {
+                            error = "Nose not found in the local MVD fleet."
+                            return
+                        }
+                        onLogin(MVDSession(employeeID: employeeID.trimmingCharacters(in: .whitespacesAndNewlines), station: station, role: auth.role.rawValue, nose: cleanNose))
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
