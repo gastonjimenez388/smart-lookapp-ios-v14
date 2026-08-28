@@ -141,8 +141,7 @@ final class MVDLocalStore: ObservableObject {
         // Android's text flow is field-specific. It does not rank arbitrary
         // metadata and it never falls through to an old image search.
         let scoped = training.filter { item in
-            (selectedManual.isEmpty || normalizedManual(item.manualType) == selectedManual) &&
-            (selectedManual == "CMM" || normalized(item.cmmNumber).isEmpty) &&
+            matchesManual(item, wanted: selectedManual, cmmNumber: selectedCMM) &&
             (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose ||
              normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA")
             && (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty)
@@ -179,8 +178,7 @@ final class MVDLocalStore: ObservableObject {
         let wantedNose = normalized(nose)
         let wantedCMM = normalized(cmmNumber)
         let candidates = training.filter { item in
-            normalizedManual(item.manualType) == wantedManual &&
-            (wantedManual == "CMM" || normalized(item.cmmNumber).isEmpty) &&
+            matchesManual(item, wanted: wantedManual, cmmNumber: wantedCMM) &&
             (wantedNose.isEmpty || normalized(item.aircraftNose) == wantedNose || normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA") &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
@@ -235,6 +233,19 @@ final class MVDLocalStore: ObservableObject {
 
     private func normalized(_ value: String) -> String {
         value.uppercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// Keeps every manual pill on its own Android-compatible training scope.
+    /// CMM is the only manual whose records carry a CMM number; all other
+    /// manuals must reject those records even when an old JSON omitted its
+    /// manual metadata. Folder-derived metadata is applied during import.
+    private func matchesManual(_ item: MVDTrainingPayload, wanted: String, cmmNumber: String) -> Bool {
+        guard wanted.isEmpty || normalizedManual(item.manualType) == wanted else { return false }
+        let itemCMM = normalized(item.cmmNumber)
+        if wanted == "CMM" {
+            return !cmmNumber.isEmpty && itemCMM == cmmNumber
+        }
+        return itemCMM.isEmpty
     }
 
     private func normalizedManual(_ value: String) -> String {
