@@ -28,6 +28,7 @@ jobs:
           set -euo pipefail
           unzip -oq SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
           rm -rf build
+          mkdir -p build
           xcodebuild \
             -workspace SmartLookApp.xcworkspace \
             -scheme SmartLookApp \
