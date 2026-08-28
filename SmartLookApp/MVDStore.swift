@@ -142,6 +142,7 @@ final class MVDLocalStore: ObservableObject {
         // metadata and it never falls through to an old image search.
         let scoped = training.filter { item in
             (selectedManual.isEmpty || normalizedManual(item.manualType) == selectedManual) &&
+            (selectedManual == "CMM" || normalized(item.cmmNumber).isEmpty) &&
             (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose ||
              normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA")
             && (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty)
@@ -179,6 +180,7 @@ final class MVDLocalStore: ObservableObject {
         let wantedCMM = normalized(cmmNumber)
         let candidates = training.filter { item in
             normalizedManual(item.manualType) == wantedManual &&
+            (wantedManual == "CMM" || normalized(item.cmmNumber).isEmpty) &&
             (wantedNose.isEmpty || normalized(item.aircraftNose) == wantedNose || normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA") &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
