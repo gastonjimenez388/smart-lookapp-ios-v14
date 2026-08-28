@@ -240,12 +240,39 @@ final class MVDLocalStore: ObservableObject {
     /// manuals must reject those records even when an old JSON omitted its
     /// manual metadata. Folder-derived metadata is applied during import.
     private func matchesManual(_ item: MVDTrainingPayload, wanted: String, cmmNumber: String) -> Bool {
-        guard wanted.isEmpty || normalizedManual(item.manualType) == wanted else { return false }
-        let itemCMM = normalized(item.cmmNumber)
+        let itemManual = inferredManual(for: item)
+        guard wanted.isEmpty || itemManual == wanted else { return false }
+        let itemCMM = inferredCMMNumber(for: item)
         if wanted == "CMM" {
             return !cmmNumber.isEmpty && itemCMM == cmmNumber
         }
         return itemCMM.isEmpty
+    }
+
+    /// Some Android exports retain a stale manualType in JSON while the
+    /// imageFiles still contain the authoritative TrainingData route.
+    private func inferredManual(for item: MVDTrainingPayload) -> String {
+        let names = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE", "EICAS", "FAULTCODES", "MAINTMESSAGE", "MAINTENANCEMESSAGES", "AARD-200", "AARD-300"]
+        for raw in item.imageFiles {
+            let components = raw.replacingOccurrences(of: "\\", with: "/")
+                .split(separator: "/").map(String.init)
+            if let manual = components.reversed().map({ $0.uppercased().replacingOccurrences(of: "_", with: "-") })
+                .first(where: { names.contains($0) }) {
+                return normalizedManual(manual)
+            }
+        }
+        return normalizedManual(item.manualType)
+    }
+
+    private func inferredCMMNumber(for item: MVDTrainingPayload) -> String {
+        if !normalized(item.cmmNumber).isEmpty { return normalized(item.cmmNumber) }
+        for raw in item.imageFiles {
+            let compact = raw.uppercased().replacingOccurrences(of: "_", with: "-")
+            if let match = compact.range(of: #"CMM\d{2}-\d{2}-\d{2}"#, options: .regularExpression) {
+                return String(compact[match].dropFirst(3))
+            }
+        }
+        return ""
     }
 
     private func normalizedManual(_ value: String) -> String {
