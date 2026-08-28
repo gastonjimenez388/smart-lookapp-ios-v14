@@ -810,7 +810,7 @@ private struct ImageExtractionView: View {
                         isProcessing = true
                         extractionMessage = "Segmenting piece…"
                         DispatchQueue.global(qos: .userInitiated).async {
-                            let extracted = MVDImageExtractor.extract(visionImage, normalizedPoint: selectedPoint)
+                            let extracted = MVDMobileSAM.shared.extract(visionImage, normalizedPoint: selectedPoint)
                             DispatchQueue.main.async {
                                 isProcessing = false
                                 if let extracted {
@@ -845,7 +845,7 @@ private struct ImageExtractionView: View {
     }
 }
 
-private extension UIImage {
+extension UIImage {
     /// Photos from the iPad can carry a camera orientation in metadata while the
     /// underlying CGImage remains unrotated. Render once with orientation .up so
     /// the visible tap coordinates and Vision coordinates use the same pixels.
