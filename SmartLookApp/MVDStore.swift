@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 import ZIPFoundation
 
 /// Android v12.2 visual ranking contract. Lower values are better distances.
@@ -157,6 +158,26 @@ final class MVDLocalStore: ObservableObject {
             return scoped.filter { normalized($0.matMessage) == m || normalized($0.description) == m }
         }
         return []
+    }
+
+    /// Image search using the MobileNet embeddings stored by Android v12.2.
+    /// The query embedding is computed once on-device; stored vectors are read
+    /// from the imported JSON and never uploaded.
+    func searchByImage(_ image: UIImage, manual: String, nose: String, cmmNumber: String = "") -> [MVDTrainingPayload] {
+        guard let query = MVDOnnxEmbedding.shared.vector(for: image) else { return [] }
+        let wantedManual = normalizedManual(manual)
+        let wantedNose = normalized(nose)
+        let wantedCMM = normalized(cmmNumber)
+        let candidates = training.filter { item in
+            normalizedManual(item.manualType) == wantedManual &&
+            (wantedNose.isEmpty || normalized(item.aircraftNose) == wantedNose || normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA") &&
+            (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
+        }
+        return candidates.compactMap { item -> (Double, MVDTrainingPayload)? in
+            let best = item.imageEmbeddings.map { MVDOnnxEmbedding.cosine(query, $0) }.max() ?? 0
+            guard best > 0 else { return nil }
+            return (best, item)
+        }.sorted { $0.0 > $1.0 }.prefix(10).map(\.1)
     }
 
     func hasTraining(for manual: String, nose: String) -> Bool {
@@ -323,6 +344,7 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let checkLink: String?
     let description: String?
     let imageFiles: [String]?
+    let imageEmbeddings: [[Float]]?
     let labeledName: String?
     let level: String?
     let reference: String?
@@ -361,6 +383,7 @@ private struct MVDAndroidTrainingRecord: Decodable {
         if result.ataChapter == "N/A", let ata { result.ataChapter = ata }
         if result.faultCode.isEmpty, let reference, reference.range(of: #"\d{2}\s+\d{3}\s+\d{2}"#, options: .regularExpression) != nil { result.faultCode = reference }
         result.imageFiles = imageFiles ?? []
+        result.imageEmbeddings = imageEmbeddings ?? []
         return result
     }
 }
