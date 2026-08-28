@@ -42,7 +42,10 @@ final class MVDMobileSAM {
         // Keep the environment retained for the lifetime of both sessions. The
         // ORTValue tensors themselves do not need the environment as an argument.
         guard environment != nil, let encoder, let decoder else { return nil }
-        let source = image.normalizedForVision()
+        // iPad photos can be 12 MP or larger. Keep the UI's original image
+        // untouched, but cap the segmentation working copy so repeated taps
+        // do not make the iPad terminate the app under memory pressure.
+        let source = image.downsampled(maxDimension: 1600).normalizedForVision()
         guard let sourceCGImage = source.cgImage else { return nil }
         let prep = preprocess(source, inputSize: inputSize)
 
