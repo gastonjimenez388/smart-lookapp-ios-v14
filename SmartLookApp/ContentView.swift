@@ -411,7 +411,12 @@ struct SearchView: View {
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
                 Button {
-                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
+                    let hasTextQuery = !eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if !hasTextQuery, let image = extractedImage ?? sourceImage {
+                        results = store.searchByImage(image, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
+                    } else {
+                        results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
+                    }
                     searchStatus = results.isEmpty
                         ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                             ? "NOT FOUND IN \(manual)"
