@@ -392,24 +392,7 @@ struct SearchView: View {
                             .tint(manual == item ? .blue : .gray)
                     }
                 }
-                if manual == "CMM" {
-                    let model = session.aircraft?.model ?? ""
-                    let seats = MVDLocalSeatCatalog.seats(for: session.nose)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CMM APPLICABILITY / SEAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                        Picker("SEAT", selection: $selectedSeat) {
-                            Text("SELECT SEAT").tag("")
-                            ForEach(seats, id: \.self) { Text($0).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .onChange(of: selectedSeat) { seat in
-                            guard let configuration = MVDLocationData.configuration(manufacturer: session.aircraft?.manufacturer ?? "Boeing", model: model, nose: session.nose), !seat.isEmpty else { selectedCMM = ""; return }
-                            selectedCMM = MVDLocationData.resolveCMM(for: MVDCMMLocationSelection(domain: .seat, location: seat), configuration: configuration) ?? ""
-                        }
-                        Text(selectedCMM.isEmpty ? "CMM will be resolved from the selected seat" : "ROUTE: CMM \(selectedCMM)")
-                            .font(.caption).foregroundStyle(selectedCMM.isEmpty ? .secondary : .green)
-                    }.padding(10).background(Color.black.opacity(0.22)).clipShape(RoundedRectangle(cornerRadius: 10))
-                }
+                cmmSelector
                 TextField("EICAS MESSAGE", text: $eicas)
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.characters)
@@ -482,6 +465,35 @@ struct SearchView: View {
                     showExtractor = false
                 } onCancel: { showExtractor = false }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var cmmSelector: some View {
+        if manual == "CMM" {
+            let model = session.aircraft?.model ?? ""
+            let seats = MVDLocalSeatCatalog.seats(for: session.nose)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("CMM APPLICABILITY / SEAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                Picker("SEAT", selection: $selectedSeat) {
+                    Text("SELECT SEAT").tag("")
+                    ForEach(seats, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .onChange(of: selectedSeat) { seat in
+                    guard !seat.isEmpty,
+                          let configuration = MVDLocationData.configuration(manufacturer: session.aircraft?.manufacturer ?? "Boeing", model: model, nose: session.nose) else {
+                        selectedCMM = ""
+                        return
+                    }
+                    selectedCMM = MVDLocationData.resolveCMM(for: MVDCMMLocationSelection(domain: .seat, location: seat), configuration: configuration) ?? ""
+                }
+                Text(selectedCMM.isEmpty ? "CMM will be resolved from the selected seat" : "ROUTE: CMM \(selectedCMM)")
+                    .font(.caption).foregroundStyle(selectedCMM.isEmpty ? .secondary : .green)
+            }
+            .padding(10)
+            .background(Color.black.opacity(0.22))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
         }
     }
 }
