@@ -83,7 +83,9 @@ final class MVDLocalStore: ObservableObject {
         let e = normalized(eicas)
         let f = normalized(fim)
         let m = normalized(maint)
-        let selectedManual = normalizedManual(manual)
+        // Android routes MaintMessage/MaintenanceMessages independently of
+        // the visible manual picker. Preserve that behavior on iOS.
+        let selectedManual = m.isEmpty ? normalizedManual(manual) : "MAINT"
         let selectedNose = normalized(nose)
 
         // Android's text flow is field-specific. It does not rank arbitrary
@@ -118,7 +120,7 @@ final class MVDLocalStore: ObservableObject {
         let e = normalized(eicas)
         let f = normalized(fim)
         let m = normalized(maint)
-        let selectedManual = normalizedManual(manual)
+        let selectedManual = m.isEmpty ? normalizedManual(manual) : "MAINT"
         let selectedNose = normalized(nose)
         return training.contains { item in
             guard normalized(item.aircraftNose) == selectedNose,
@@ -140,7 +142,13 @@ final class MVDLocalStore: ObservableObject {
     }
 
     private func normalizedManual(_ value: String) -> String {
-        value.uppercased().filter { $0.isLetter || $0.isNumber }
+        let compact = value.uppercased().filter { $0.isLetter || $0.isNumber }
+        switch compact {
+        case "MAINTENANCEMESSAGES", "MAINTMESSAGE", "MAINTMSG", "MAINTENANCE": return "MAINT"
+        case "AADR200", "AARD200": return "AARD200"
+        case "AADR300", "AARD300": return "AARD300"
+        default: return compact
+        }
     }
 
     func registerSearchFeedback(for payload: MVDTrainingPayload, positive: Bool) {
@@ -227,6 +235,7 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.recordId = recordId ?? ucid ?? UUID().uuidString
         result.aircraftNose = aircraftNose ?? route?.nose ?? "N/A"
         result.model = model ?? route?.model ?? "N/A"
+        result.manufacturer = route?.manufacturer ?? "Boeing"
         result.customerCode = customerCode ?? route?.customer ?? "AA"
         result.manualType = manualType.isEmpty ? (route?.manual ?? "AMM") : manualType.uppercased()
         result.ataChapter = ataChapter ?? "N/A"
@@ -289,4 +298,3 @@ private enum MVDLocalEmbedding {
         return dot / (left * right)
     }
 }
-
