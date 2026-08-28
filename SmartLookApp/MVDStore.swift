@@ -51,18 +51,17 @@ final class MVDLocalStore: ObservableObject {
             guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { continue }
             for case let url as URL in enumerator where url.pathExtension.lowercased() == "json" {
                 guard let data = try? Data(contentsOf: url) else { continue }
+                let route = inferredRoute(for: url)
                 if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
-                    imported.append(contentsOf: values)
+                    imported.append(contentsOf: values.map { apply(route: route, to: $0) })
                 } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
-                    imported.append(value)
+                    imported.append(apply(route: route, to: value))
                 } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
-                    let route = inferredRoute(for: url)
                     imported.append(value.asPayload(manualType: route.manual, route: route))
                 } else if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     // MaintMessage and some CMM libraries are dictionaries
                     // keyed by the message/document number rather than one
                     // TrainingPayload per file.
-                    let route = inferredRoute(for: url)
                     for (key, rawValue) in object {
                         guard let nested = rawValue as? [String: Any],
                               JSONSerialization.isValidJSONObject(nested),
@@ -79,6 +78,18 @@ final class MVDLocalStore: ObservableObject {
         let importedIDs = Set(imported.map(\.id))
         training.removeAll { importedIDs.contains($0.id) }
         training.append(contentsOf: imported)
+    }
+
+    /// Folder metadata is authoritative when Android JSON omitted route fields.
+    private func apply(route: MVDTrainingRoute, to original: MVDTrainingPayload) -> MVDTrainingPayload {
+        var value = original
+        if !route.customer.isEmpty { value.customerCode = route.customer }
+        if !route.manufacturer.isEmpty { value.manufacturer = route.manufacturer }
+        if !route.model.isEmpty && (value.model.isEmpty || value.model == "N/A") { value.model = route.model }
+        if !route.nose.isEmpty { value.aircraftNose = route.nose }
+        if !route.manual.isEmpty { value.manualType = route.manual }
+        if !route.cmmNumber.isEmpty { value.cmmNumber = route.cmmNumber }
+        return value
     }
 
     /// Derives the Android-compatible route from the private folder hierarchy.
@@ -138,7 +149,8 @@ final class MVDLocalStore: ObservableObject {
         let wantedManual = normalizedManual(manual)
         let wantedNose = normalized(nose)
         return training.contains {
-            normalizedManual($0.manualType) == wantedManual && normalized($0.aircraftNose) == wantedNose
+            normalizedManual($0.manualType) == wantedManual &&
+            (normalized($0.aircraftNose) == wantedNose || normalized($0.aircraftNose).isEmpty || normalized($0.aircraftNose) == "NA")
         }
     }
 
