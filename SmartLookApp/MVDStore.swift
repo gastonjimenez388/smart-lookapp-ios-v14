@@ -94,10 +94,11 @@ final class MVDLocalStore: ObservableObject {
         let manufacturer = components.first(where: { $0 == "BOEING" || $0 == "AIRBUS" })?.capitalized ?? aircraft?.manufacturer ?? "Boeing"
         let modelNames = Set(MVDLocalFleetCatalog.all.map { $0.model.uppercased().replacingOccurrences(of: " ", with: "-") })
         let model = components.first(where: { modelNames.contains($0.replacingOccurrences(of: " ", with: "-").uppercased()) }) ?? aircraft?.model ?? ""
-        return MVDTrainingRoute(customer: customer, manufacturer: manufacturer, model: model, nose: nose, manual: manual)
+        let cmmNumber = components.first(where: { $0.range(of: #"^CMM\d{2}-\d{2}-\d{2}$"#, options: .regularExpression) != nil })?.dropFirst(3).description ?? ""
+        return MVDTrainingRoute(customer: customer, manufacturer: manufacturer, model: model, nose: nose, manual: manual, cmmNumber: cmmNumber)
     }
 
-    func search(eicas: String, fim: String, maint: String, manual: String, nose: String) -> [MVDTrainingPayload] {
+    func search(eicas: String, fim: String, maint: String, manual: String, nose: String, cmmNumber: String = "") -> [MVDTrainingPayload] {
         let e = normalized(eicas)
         let f = normalized(fim)
         let m = normalized(maint)
@@ -109,6 +110,7 @@ final class MVDLocalStore: ObservableObject {
         else if !m.isEmpty { selectedManual = "MAINT" }
         else { selectedManual = normalizedManual(manual) }
         let selectedNose = normalized(nose)
+        let selectedCMM = normalized(cmmNumber)
 
         // Android's text flow is field-specific. It does not rank arbitrary
         // metadata and it never falls through to an old image search.
@@ -116,6 +118,7 @@ final class MVDLocalStore: ObservableObject {
             (selectedManual.isEmpty || normalizedManual(item.manualType) == selectedManual) &&
             (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose ||
              normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA")
+            && (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty)
         }
         if !e.isEmpty {
             return scoped.filter { normalized($0.eicasMessage).contains(e) }
@@ -139,7 +142,7 @@ final class MVDLocalStore: ObservableObject {
         }
     }
 
-    func hasMatchOutsideManual(eicas: String, fim: String, maint: String, manual: String, nose: String) -> Bool {
+    func hasMatchOutsideManual(eicas: String, fim: String, maint: String, manual: String, nose: String, cmmNumber: String = "") -> Bool {
         let e = normalized(eicas)
         let f = normalized(fim)
         let m = normalized(maint)
@@ -149,9 +152,11 @@ final class MVDLocalStore: ObservableObject {
         else if !m.isEmpty { selectedManual = "MAINT" }
         else { selectedManual = normalizedManual(manual) }
         let selectedNose = normalized(nose)
+        let selectedCMM = normalized(cmmNumber)
         return training.contains { item in
             guard (normalized(item.aircraftNose) == selectedNose ||
-                   normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA"),
+                  normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA"),
+                  (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty),
                   normalizedManual(item.manualType) != selectedManual else { return false }
             if !e.isEmpty { return normalized(item.eicasMessage).contains(e) }
             if !f.isEmpty { return normalized(item.faultCode) == f }
@@ -259,6 +264,12 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let description: String?
     let imageFiles: [String]?
     let labeledName: String?
+    let level: String?
+    let reference: String?
+    let ata: String?
+    let task: String?
+    let fimTask: String?
+    let boeingDocLink: String?
 
     func asPayload(manualType: String, route: MVDTrainingRoute? = nil) -> MVDTrainingPayload {
         var result = MVDTrainingPayload()
@@ -268,14 +279,15 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.manufacturer = route?.manufacturer ?? "Boeing"
         result.customerCode = customerCode ?? route?.customer ?? "AA"
         result.manualType = manualType.isEmpty ? (route?.manual ?? "AMM") : manualType.uppercased()
+        result.cmmNumber = route?.cmmNumber ?? ""
         result.ataChapter = ataChapter ?? "N/A"
         result.subAta = subAta ?? ""
         result.partName = partName ?? labeledName ?? ""
         result.faultCode = faultCode ?? ""
         result.matMessage = matMessage ?? ""
         result.eicasMessage = eicasMessage ?? ""
-        result.eicasLevel = eicasLevel ?? ""
-        result.pinpointLink = pinpointLink ?? ""
+        result.eicasLevel = eicasLevel ?? level ?? ""
+        result.pinpointLink = pinpointLink ?? boeingDocLink ?? ""
         result.trainingProcedureLink = trainingProcedureLink ?? ""
         result.pageNumber = pageNumber ?? ""
         result.isRii = isRii ?? false
@@ -285,7 +297,9 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.isGpm = isGpm ?? false
         result.isEo = isEo ?? false
         result.checkLink = checkLink ?? ""
-        result.description = description ?? ""
+        result.description = description ?? reference ?? task ?? fimTask ?? ""
+        if result.ataChapter == "N/A", let ata { result.ataChapter = ata }
+        if result.faultCode.isEmpty, let reference, reference.range(of: #"\d{2}\s+\d{3}\s+\d{2}"#, options: .regularExpression) != nil { result.faultCode = reference }
         result.imageFiles = imageFiles ?? []
         return result
     }
@@ -297,6 +311,7 @@ private struct MVDTrainingRoute {
     let model: String
     let nose: String
     let manual: String
+    let cmmNumber: String
 }
 
 /// Small offline vector fingerprint used until a Core ML embedding model is added.
@@ -328,3 +343,4 @@ private enum MVDLocalEmbedding {
         return dot / (left * right)
     }
 }
+
