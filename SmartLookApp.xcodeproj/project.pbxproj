@@ -16,6 +16,7 @@
 		A00000000000000000000007 /* mobilenetv2_embedding.onnx in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000018 /* mobilenetv2_embedding.onnx */; };
 		A00000000000000000000008 /* mobilenetv2_embedding.onnx.data in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019 /* mobilenetv2_embedding.onnx.data */; };
 		A0000000000000000000000A /* SmartLookAppLogo.png in Resources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001B /* SmartLookAppLogo.png */; };
+		A0000000000000000000000B /* MVDMobileSAM.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001C /* MVDMobileSAM.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +32,7 @@
 		A00000000000000000000019 /* mobilenetv2_embedding.onnx.data */ = {isa = PBXFileReference; lastKnownFileType = file; path = SmartLookApp/Models/mobilenetv2_embedding.onnx.data; sourceTree = "<group>"; };
 		A0000000000000000000001A /* MVDOnnxRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartLookApp/MVDOnnxRuntime.swift; sourceTree = "<group>"; };
 		A0000000000000000000001B /* SmartLookAppLogo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SmartLookApp/SmartLookAppLogo.png; sourceTree = "<group>"; };
+		A0000000000000000000001C /* MVDMobileSAM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartLookApp/MVDMobileSAM.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,12 +58,12 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A00000000000000000000041 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000009); runOnlyForDeploymentPostprocessing = 0; };
+A00000000000000000000041 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000009, A0000000000000000000000B); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		A00000000000000000000080 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = SmartLookApp/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.aeronexares.smartlookapp.mvd; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
-		A00000000000000000000081 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = SmartLookApp/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.aeronexares.smartlookapp.mvd; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		A00000000000000000000080 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = SmartLookApp/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.aeronexares.smartlookapp.mvd; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = SmartLookApp/SmartLookApp-Bridging-Header.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		A00000000000000000000081 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGNING_ALLOWED = NO; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = SmartLookApp/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = com.aeronexares.smartlookapp.mvd; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = SmartLookApp/SmartLookApp-Bridging-Header.h; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
