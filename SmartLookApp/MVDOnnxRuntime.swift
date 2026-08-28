@@ -41,7 +41,7 @@ final class MVDOnnxEmbedding {
         }
         do {
             let env = try ORTEnv(loggingLevel: .warning)
-            let options = ORTSessionOptions()
+            let options = try ORTSessionOptions()
             session = try ORTSession(env: env, modelPath: modelPath, sessionOptions: options)
             environment = env
             return session
