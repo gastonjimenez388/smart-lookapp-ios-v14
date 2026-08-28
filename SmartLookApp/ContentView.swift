@@ -308,6 +308,8 @@ struct SearchView: View {
     @State private var fim = ""
     @State private var maint = ""
     @State private var manual = "AMM"
+    @State private var selectedSeat = ""
+    @State private var selectedCMM = ""
     @State private var resultShown = false
     @State private var results: [MVDTrainingPayload] = []
     @State private var searchStatus = ""
@@ -390,6 +392,24 @@ struct SearchView: View {
                             .tint(manual == item ? .blue : .gray)
                     }
                 }
+                if manual == "CMM" {
+                    let model = session.aircraft?.model ?? ""
+                    let seats = MVDLocalSeatCatalog.seats(for: session.nose)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("CMM APPLICABILITY / SEAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        Picker("SEAT", selection: $selectedSeat) {
+                            Text("SELECT SEAT").tag("")
+                            ForEach(seats, id: \.self) { Text($0).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .onChange(of: selectedSeat) { seat in
+                            guard let configuration = MVDLocationData.configuration(manufacturer: session.aircraft?.manufacturer ?? "Boeing", model: model, nose: session.nose), !seat.isEmpty else { selectedCMM = ""; return }
+                            selectedCMM = MVDLocationData.resolveCMM(for: MVDCMMLocationSelection(domain: .seat, location: seat), configuration: configuration) ?? ""
+                        }
+                        Text(selectedCMM.isEmpty ? "CMM will be resolved from the selected seat" : "ROUTE: CMM \(selectedCMM)")
+                            .font(.caption).foregroundStyle(selectedCMM.isEmpty ? .secondary : .green)
+                    }.padding(10).background(Color.black.opacity(0.22)).clipShape(RoundedRectangle(cornerRadius: 10))
+                }
                 TextField("EICAS MESSAGE", text: $eicas)
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.characters)
@@ -408,16 +428,16 @@ struct SearchView: View {
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
                 Button {
-                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose)
+                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                     searchStatus = results.isEmpty
-                        ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose)
+                        ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                             ? "NOT FOUND IN \(manual)"
                             : (store.hasTraining(for: manual, nose: session.nose) ? "NO RESULTS FOUND" : "FOLDER NOT FOUND"))
                         : "MATCH FOUND"
                     resultShown = true
                 } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && extractedImage == nil)
+                    .disabled((eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && extractedImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
                 if resultShown {
                     if let first = results.first {
                         SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint, store: store, status: searchStatus)
