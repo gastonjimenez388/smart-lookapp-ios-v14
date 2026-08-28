@@ -312,6 +312,7 @@ struct SearchView: View {
     @State private var selectedCMM = ""
     @State private var resultShown = false
     @State private var results: [MVDTrainingPayload] = []
+    @State private var resultIndex = 0
     @State private var searchStatus = ""
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var sourceImage: UIImage?
@@ -417,6 +418,7 @@ struct SearchView: View {
                     } else {
                         results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                     }
+                    resultIndex = 0
                     searchStatus = results.isEmpty
                         ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                             ? "NOT FOUND IN \(manual)"
@@ -427,8 +429,27 @@ struct SearchView: View {
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled((eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && extractedImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
                 if resultShown {
-                    if let first = results.first {
-                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint, store: store, status: searchStatus)
+                    if results.indices.contains(resultIndex) {
+                        SearchResult(
+                            payload: results[resultIndex],
+                            manual: manual,
+                            eicas: eicas,
+                            fim: fim,
+                            maint: maint,
+                            store: store,
+                            status: searchStatus,
+                            position: resultIndex + 1,
+                            total: results.count,
+                            onNegativeFeedback: {
+                                store.registerSearchFeedback(for: results[resultIndex], positive: false)
+                                guard resultIndex + 1 < results.count else {
+                                    searchStatus = "NO MORE MATCHES"
+                                    return
+                                }
+                                resultIndex += 1
+                                searchStatus = "NEXT MATCH"
+                            }
+                        )
                     } else {
                         Text(searchStatus).font(.headline).foregroundStyle(searchStatus == "FOLDER NOT FOUND" ? .red : .yellow).card()
                     }
@@ -615,6 +636,9 @@ struct SearchResult: View {
     let maint: String
     @ObservedObject var store: MVDLocalStore
     let status: String
+    let position: Int
+    let total: Int
+    let onNegativeFeedback: () -> Void
     @State private var isSpeaking = false
     @State private var feedback: Bool?
     var body: some View {
@@ -633,13 +657,16 @@ struct SearchResult: View {
                 Link(destination: related) { Label("RELATED DOCUMENT / CHECK LINK", systemImage: "link") }.foregroundStyle(.green)
             }
             Text(status).font(.caption.weight(.bold)).foregroundStyle(status == "MATCH FOUND" ? .green : .yellow)
+            if total > 1 {
+                Text("MATCH \\(position) OF \\(total)").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+            }
             HStack {
                 Text("Was this result useful?").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { feedback = true; store.registerSearchFeedback(for: payload, positive: true) } label: {
                     Image(systemName: feedback == true ? "hand.thumbsup.fill" : "hand.thumbsup")
                 }.tint(.green)
-                Button { feedback = false; store.registerSearchFeedback(for: payload, positive: false) } label: {
+                Button { feedback = false; onNegativeFeedback() } label: {
                     Image(systemName: feedback == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                 }.tint(.red)
             }
