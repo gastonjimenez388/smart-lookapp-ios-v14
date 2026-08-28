@@ -769,6 +769,7 @@ private struct ImageExtractionView: View {
     let image: UIImage
     let onAccept: (UIImage) -> Void
     let onCancel: () -> Void
+    private var visionImage: UIImage { image.normalizedForVision() }
     @State private var selectedPoint: CGPoint?
     @State private var isProcessing = false
     @State private var extractionMessage = "Tap the piece you want to extract"
@@ -778,7 +779,7 @@ private struct ImageExtractionView: View {
             GeometryReader { proxy in
                 ZStack {
                     Color.black
-                    Image(uiImage: image).resizable().scaledToFit()
+                    Image(uiImage: visionImage).resizable().scaledToFit()
                     if let selectedPoint {
                         Circle().fill(.cyan).frame(width: 22, height: 22)
                             .overlay(Circle().stroke(.white, lineWidth: 2))
@@ -809,7 +810,7 @@ private struct ImageExtractionView: View {
                         isProcessing = true
                         extractionMessage = "Segmenting piece…"
                         DispatchQueue.global(qos: .userInitiated).async {
-                            let extracted = MVDImageExtractor.extract(image, normalizedPoint: selectedPoint)
+                            let extracted = MVDImageExtractor.extract(visionImage, normalizedPoint: selectedPoint)
                             DispatchQueue.main.async {
                                 isProcessing = false
                                 if let extracted {
@@ -831,7 +832,7 @@ private struct ImageExtractionView: View {
     }
 
     private func displayedImageRect(in size: CGSize) -> CGRect {
-        let imageSize = image.size
+        let imageSize = visionImage.size
         guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
         let scale = min(size.width / imageSize.width, size.height / imageSize.height)
         let displayed = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
@@ -841,6 +842,20 @@ private struct ImageExtractionView: View {
             width: displayed.width,
             height: displayed.height
         )
+    }
+}
+
+private extension UIImage {
+    /// Photos from the iPad can carry a camera orientation in metadata while the
+    /// underlying CGImage remains unrotated. Render once with orientation .up so
+    /// the visible tap coordinates and Vision coordinates use the same pixels.
+    func normalizedForVision() -> UIImage {
+        guard imageOrientation != .up else { return self }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 }
 
