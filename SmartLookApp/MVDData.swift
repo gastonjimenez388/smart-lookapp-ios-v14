@@ -202,6 +202,8 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var manufacturer: String = "Boeing"
     var customerCode: String = ""
     var manualType: String = "AMM"
+    /// Shared CMM document selected from the cabin/seat configuration.
+    var cmmNumber: String = ""
     var ataChapter: String = "N/A"
     var subAta: String = ""
     var unit: String = ""
@@ -457,3 +459,4 @@ enum MVDLocationData {
         return configuration.seats.first { $0.contains(seat: selection.location) }?.cmmNumber
     }
 }
+
