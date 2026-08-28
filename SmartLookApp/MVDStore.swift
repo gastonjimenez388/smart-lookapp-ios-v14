@@ -164,7 +164,16 @@ final class MVDLocalStore: ObservableObject {
     /// The query embedding is computed once on-device; stored vectors are read
     /// from the imported JSON and never uploaded.
     func searchByImage(_ image: UIImage, manual: String, nose: String, cmmNumber: String = "") -> [MVDTrainingPayload] {
-        guard let query = MVDOnnxEmbedding.shared.vector(for: image) else { return [] }
+        searchByImages(context: image, extracted: nil, manual: manual, nose: nose, cmmNumber: cmmNumber)
+    }
+
+    /// Android v12.2 visual contract: the full context image identifies the
+    /// aircraft area, while an optional extracted piece refines the match.
+    /// The context remains mandatory so an extraction can never erase the
+    /// positional information from the original photograph.
+    func searchByImages(context: UIImage, extracted: UIImage?, manual: String, nose: String, cmmNumber: String = "") -> [MVDTrainingPayload] {
+        guard let contextQuery = MVDOnnxEmbedding.shared.vector(for: context) else { return [] }
+        let extractedQuery = extracted.flatMap { MVDOnnxEmbedding.shared.vector(for: $0) }
         let wantedManual = normalizedManual(manual)
         let wantedNose = normalized(nose)
         let wantedCMM = normalized(cmmNumber)
@@ -174,7 +183,12 @@ final class MVDLocalStore: ObservableObject {
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
         return candidates.compactMap { item -> (Double, MVDTrainingPayload)? in
-            let best = item.imageEmbeddings.map { MVDOnnxEmbedding.cosine(query, $0) }.max() ?? 0
+            let best = item.imageEmbeddings.map { stored in
+                let contextScore = MVDOnnxEmbedding.cosine(contextQuery, stored)
+                guard let extractedQuery else { return contextScore }
+                let extractedScore = MVDOnnxEmbedding.cosine(extractedQuery, stored)
+                return MVDVisualSearchFormula.contextWeight * contextScore + MVDVisualSearchFormula.extractedWeight * extractedScore
+            }.max() ?? 0
             guard best > 0 else { return nil }
             return (best, item)
         }.sorted { $0.0 > $1.0 }.prefix(10).map(\.1)
