@@ -782,7 +782,10 @@ private struct ImageExtractionView: View {
                     if let selectedPoint {
                         Circle().fill(.cyan).frame(width: 22, height: 22)
                             .overlay(Circle().stroke(.white, lineWidth: 2))
-                            .position(x: selectedPoint.x * proxy.size.width, y: selectedPoint.y * proxy.size.height)
+                            .position(
+                                x: displayedImageRect(in: proxy.size).minX + selectedPoint.x * displayedImageRect(in: proxy.size).width,
+                                y: displayedImageRect(in: proxy.size).minY + selectedPoint.y * displayedImageRect(in: proxy.size).height
+                            )
                     }
                     if isProcessing { ProgressView().tint(.white).scaleEffect(1.5) }
                 }
@@ -792,8 +795,8 @@ private struct ImageExtractionView: View {
                     let imageRect = displayedImageRect(in: proxy.size)
                     guard imageRect.contains(value.location) else { return }
                     selectedPoint = CGPoint(
-                        x: value.location.x / proxy.size.width,
-                        y: value.location.y / proxy.size.height
+                        x: min(max((value.location.x - imageRect.minX) / imageRect.width, 0), 1),
+                        y: min(max((value.location.y - imageRect.minY) / imageRect.height, 0), 1)
                     )
                     extractionMessage = "Piece selected. Tap EXTRACT SILHOUETTE"
                 })
@@ -862,9 +865,26 @@ private enum MVDImageExtractor {
                 defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
                 guard let baseAddress = CVPixelBufferGetBaseAddress(maskBuffer) else { return nil }
                 let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
-                let pixel = baseAddress.assumingMemoryBound(to: UInt8.self)[pixelY * bytesPerRow + pixelX]
-                guard pixel > 0 else { return nil }
-                instances = IndexSet(integer: Int(pixel))
+                let pixels = baseAddress.assumingMemoryBound(to: UInt8.self)
+                var selectedInstance: UInt8 = 0
+                // A tap can land on an anti-aliased edge. Search a small neighborhood,
+                // while still preferring the exact tapped pixel.
+                for radius in 0...12 where selectedInstance == 0 {
+                    for offsetY in -radius...radius where selectedInstance == 0 {
+                        for offsetX in -radius...radius {
+                            let x = pixelX + offsetX
+                            let y = pixelY + offsetY
+                            guard x >= 0, x < width, y >= 0, y < height else { continue }
+                            let value = pixels[y * bytesPerRow + x]
+                            if value > 0 {
+                                selectedInstance = value
+                                break
+                            }
+                        }
+                    }
+                }
+                guard selectedInstance > 0 else { return nil }
+                instances = IndexSet(integer: Int(selectedInstance))
             } else {
                 instances = observation.allInstances
             }
