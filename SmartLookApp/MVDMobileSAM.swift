@@ -114,7 +114,7 @@ final class MVDMobileSAM {
             guard maskWidth > 0,
                   maskHeight > 0 else { return nil }
             let maskPointer = maskData.bytes.assumingMemoryBound(to: Float.self)
-            let maskValues = Array(UnsafeBufferPointer(
+            let maskValues = [Float](UnsafeBufferPointer<Float>(
                 start: maskPointer,
                 count: maskData.length / MemoryLayout<Float>.size
             ))
