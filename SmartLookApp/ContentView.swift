@@ -488,8 +488,13 @@ struct SearchView: View {
                     }
                     selectedCMM = MVDLocationData.resolveCMM(for: MVDCMMLocationSelection(domain: .seat, location: seat), configuration: configuration) ?? ""
                 }
-                Text(selectedCMM.isEmpty ? "CMM will be resolved from the selected seat" : "ROUTE: CMM \(selectedCMM)")
-                    .font(.caption).foregroundStyle(selectedCMM.isEmpty ? .secondary : .green)
+                if selectedCMM.isEmpty {
+                    Text("CMM will be resolved from the selected seat")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("ROUTE: CMM \(selectedCMM)")
+                        .font(.caption).foregroundStyle(.green)
+                }
             }
             .padding(10)
             .background(Color.black.opacity(0.22))
