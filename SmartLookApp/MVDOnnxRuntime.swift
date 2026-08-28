@@ -13,6 +13,20 @@ final class MVDOnnxEmbedding {
 
     private init() {}
 
+    static func cosine(_ lhs: [Float], _ rhs: [Float]) -> Double {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return 0 }
+        var dot: Float = 0
+        var left: Float = 0
+        var right: Float = 0
+        for (a, b) in zip(lhs, rhs) {
+            dot += a * b
+            left += a * a
+            right += b * b
+        }
+        guard left > 0, right > 0 else { return 0 }
+        return Double(dot / (sqrt(left) * sqrt(right)))
+    }
+
     func vector(for image: UIImage) -> [Float]? {
         guard let input = Self.preprocess(image) else { return nil }
         lock.lock()
