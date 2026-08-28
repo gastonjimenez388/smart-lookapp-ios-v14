@@ -58,6 +58,21 @@ final class MVDLocalStore: ObservableObject {
                 } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
                     let route = inferredRoute(for: url)
                     imported.append(value.asPayload(manualType: route.manual, route: route))
+                } else if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    // MaintMessage and some CMM libraries are dictionaries
+                    // keyed by the message/document number rather than one
+                    // TrainingPayload per file.
+                    let route = inferredRoute(for: url)
+                    for (key, rawValue) in object {
+                        guard let nested = rawValue as? [String: Any],
+                              JSONSerialization.isValidJSONObject(nested),
+                              let nestedData = try? JSONSerialization.data(withJSONObject: nested),
+                              var record = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: nestedData) else { continue }
+                        var payload = record.asPayload(manualType: route.manual, route: route)
+                        if payload.recordId.isEmpty { payload.recordId = key }
+                        if payload.matMessage.isEmpty { payload.matMessage = key }
+                        imported.append(payload)
+                    }
                 }
             }
         }
@@ -72,11 +87,14 @@ final class MVDLocalStore: ObservableObject {
         let components = url.pathComponents.map { $0.uppercased() }
         let knownNoses = Set(MVDLocalFleetCatalog.all.map { normalized($0.nose) })
         let nose = components.first(where: { knownNoses.contains(normalized($0)) }) ?? ""
-        let manualNames = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE", "AARD-200", "AARD-300"]
+        let manualNames = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE", "EICAS", "FAULTCODES", "MAINTMESSAGE", "MAINTENANCEMESSAGES", "AARD-200", "AARD-300"]
         let manual = components.first(where: { manualNames.contains($0.replacingOccurrences(of: "_", with: "-")) }) ?? ""
         let aircraft = MVDLocalFleetCatalog.all.first { normalized($0.nose) == normalized(nose) }
         let customer = components.first(where: { $0 == "AA" }) ?? aircraft?.customer ?? "AA"
-        return MVDTrainingRoute(customer: customer, manufacturer: aircraft?.manufacturer ?? "", model: aircraft?.model ?? "", nose: nose, manual: manual)
+        let manufacturer = components.first(where: { $0 == "BOEING" || $0 == "AIRBUS" })?.capitalized ?? aircraft?.manufacturer ?? "Boeing"
+        let modelNames = Set(MVDLocalFleetCatalog.all.map { $0.model.uppercased().replacingOccurrences(of: " ", with: "-") })
+        let model = components.first(where: { modelNames.contains($0.replacingOccurrences(of: " ", with: "-").uppercased()) }) ?? aircraft?.model ?? ""
+        return MVDTrainingRoute(customer: customer, manufacturer: manufacturer, model: model, nose: nose, manual: manual)
     }
 
     func search(eicas: String, fim: String, maint: String, manual: String, nose: String) -> [MVDTrainingPayload] {
@@ -85,14 +103,19 @@ final class MVDLocalStore: ObservableObject {
         let m = normalized(maint)
         // Android routes MaintMessage/MaintenanceMessages independently of
         // the visible manual picker. Preserve that behavior on iOS.
-        let selectedManual = m.isEmpty ? normalizedManual(manual) : "MAINT"
+        let selectedManual: String
+        if !e.isEmpty { selectedManual = "EICAS" }
+        else if !f.isEmpty { selectedManual = "FIM" }
+        else if !m.isEmpty { selectedManual = "MAINT" }
+        else { selectedManual = normalizedManual(manual) }
         let selectedNose = normalized(nose)
 
         // Android's text flow is field-specific. It does not rank arbitrary
         // metadata and it never falls through to an old image search.
         let scoped = training.filter { item in
             (selectedManual.isEmpty || normalizedManual(item.manualType) == selectedManual) &&
-            (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose)
+            (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose ||
+             normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA")
         }
         if !e.isEmpty {
             return scoped.filter { normalized($0.eicasMessage).contains(e) }
@@ -120,10 +143,15 @@ final class MVDLocalStore: ObservableObject {
         let e = normalized(eicas)
         let f = normalized(fim)
         let m = normalized(maint)
-        let selectedManual = m.isEmpty ? normalizedManual(manual) : "MAINT"
+        let selectedManual: String
+        if !e.isEmpty { selectedManual = "EICAS" }
+        else if !f.isEmpty { selectedManual = "FIM" }
+        else if !m.isEmpty { selectedManual = "MAINT" }
+        else { selectedManual = normalizedManual(manual) }
         let selectedNose = normalized(nose)
         return training.contains { item in
-            guard normalized(item.aircraftNose) == selectedNose,
+            guard (normalized(item.aircraftNose) == selectedNose ||
+                   normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA"),
                   normalizedManual(item.manualType) != selectedManual else { return false }
             if !e.isEmpty { return normalized(item.eicasMessage).contains(e) }
             if !f.isEmpty { return normalized(item.faultCode) == f }
@@ -145,6 +173,8 @@ final class MVDLocalStore: ObservableObject {
         let compact = value.uppercased().filter { $0.isLetter || $0.isNumber }
         switch compact {
         case "MAINTENANCEMESSAGES", "MAINTMESSAGE", "MAINTMSG", "MAINTENANCE": return "MAINT"
+        case "FAULTCODES", "FAULTCODE": return "FIM"
+        case "EICAS": return "EICAS"
         case "AADR200", "AARD200": return "AARD200"
         case "AADR300", "AARD300": return "AARD300"
         default: return compact
