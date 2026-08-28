@@ -764,6 +764,9 @@ struct SearchResult: View {
 
     private var displayedManual: String {
         if payload.isAadr { return aardManualLabel }
+        if !payload.matMessage.isEmpty && payload.manualType.caseInsensitiveCompare("FIM") == .orderedSame {
+            return "FIM"
+        }
         let value = (manual.isEmpty ? payload.manualType : manual).uppercased()
         return value.replacingOccurrences(of: "AADR", with: "AARD")
     }
@@ -786,7 +789,7 @@ struct SearchResult: View {
                 Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode)").foregroundStyle(.secondary)
             }
             if !maint.isEmpty {
-                Text("MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
+                Text("FIM: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
             }
             if payload.isRii {
                 VStack(alignment: .leading, spacing: 6) {

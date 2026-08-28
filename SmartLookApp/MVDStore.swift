@@ -194,7 +194,8 @@ final class MVDLocalStore: ObservableObject {
                             value.recordId = key
                             value.matMessage = key
                             value.description = scalar
-                            value.manualType = "MAINT"
+                            value.manualType = "FIM"
+                            value.ataChapter = String(route.ataFolder.dropFirst(3))
                             value.customerCode = route.customer
                             value.manufacturer = route.manufacturer
                             value.model = route.model
@@ -230,6 +231,10 @@ final class MVDLocalStore: ObservableObject {
         var value = record.asPayload(manualType: "MAINT", route: route)
         if !key.isEmpty { value.recordId = key }
         if value.matMessage.isEmpty { value.matMessage = key }
+        value.manualType = "FIM"
+        if !route.ataFolder.isEmpty {
+            value.ataChapter = String(route.ataFolder.dropFirst(3))
+        }
         return value.matMessage.isEmpty ? nil : value
     }
 
