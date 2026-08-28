@@ -26,6 +26,7 @@ final class MVDLocalStore: ObservableObject {
     /// Search results must come from private TrainingData imported on the iPad.
     /// Keeping this empty prevents a demo fixture from being presented as a real match.
     @Published private(set) var training: [MVDTrainingPayload] = []
+    private var routeByTrainingID: [String: MVDTrainingRoute] = [:]
 
     @Published private(set) var audit: [MVDAuditItem] = [
         MVDAuditItem(id: "DEMO-33-42-001", ucid: "33-42-001", title: "Sanitized light assembly", isDone: false, boeingLink: "https://example.com/sanitized-boeing-link", manualRef: "AMM 33-42", imageFiles: [], originClient: "DEMO"),
@@ -44,6 +45,20 @@ final class MVDLocalStore: ObservableObject {
     /// directory structure remains the Android-compatible search hierarchy.
     func loadPrivateTrainingIndex() {
         var imported: [MVDTrainingPayload] = []
+        var importedRoutes: [String: MVDTrainingRoute] = [:]
+        func appendImported(_ original: MVDTrainingPayload, route: MVDTrainingRoute) {
+            var payload = original
+            // Android libraries can reuse a recordId in different manual
+            // folders, and some legacy JSON has no recordId at all. Keep
+            // every imported record addressable so its folder route cannot
+            // be overwritten by the next JSON file.
+            let baseID = payload.id
+            if importedRoutes[baseID] != nil || baseID.isEmpty || baseID.hasPrefix("N/A-") {
+                payload.recordId = "IMPORTED-\(imported.count + 1)-\(baseID.isEmpty ? "RECORD" : baseID)"
+            }
+            imported.append(payload)
+            importedRoutes[payload.id] = route
+        }
         let fileManager = FileManager.default
         let baseRoots = [
             fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
@@ -68,11 +83,13 @@ final class MVDLocalStore: ObservableObject {
                 guard let data = try? Data(contentsOf: url) else { continue }
                 let route = inferredRoute(for: url)
                 if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
-                    imported.append(contentsOf: values.map { hydrateImages(in: apply(route: route, to: $0), jsonURL: url) })
+                    for value in values {
+                        appendImported(hydrateImages(in: apply(route: route, to: value), jsonURL: url), route: route)
+                    }
                 } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
-                    imported.append(hydrateImages(in: apply(route: route, to: value), jsonURL: url))
+                    appendImported(hydrateImages(in: apply(route: route, to: value), jsonURL: url), route: route)
                 } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
-                    imported.append(hydrateImages(in: value.asPayload(manualType: route.manual, route: route), jsonURL: url))
+                    appendImported(hydrateImages(in: value.asPayload(manualType: route.manual, route: route), jsonURL: url), route: route)
                 } else if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     // MaintMessage and some CMM libraries are dictionaries
                     // keyed by the message/document number rather than one
@@ -85,7 +102,7 @@ final class MVDLocalStore: ObservableObject {
                         var payload = record.asPayload(manualType: route.manual, route: route)
                         if payload.recordId.isEmpty { payload.recordId = key }
                         if payload.matMessage.isEmpty { payload.matMessage = key }
-                        imported.append(hydrateImages(in: payload, jsonURL: url))
+                        appendImported(hydrateImages(in: payload, jsonURL: url), route: route)
                     }
                 }
             }
@@ -93,6 +110,7 @@ final class MVDLocalStore: ObservableObject {
         let importedIDs = Set(imported.map(\.id))
         training.removeAll { importedIDs.contains($0.id) }
         training.append(contentsOf: imported)
+        routeByTrainingID = importedRoutes
     }
 
     /// Folder metadata is authoritative when Android JSON omitted route fields.
@@ -131,10 +149,26 @@ final class MVDLocalStore: ObservableObject {
         var value = original
         guard !value.imageFiles.isEmpty else { return value }
         let jsonDirectory = jsonURL.deletingLastPathComponent()
-        let secureDirectory = jsonDirectory.pathComponents.firstIndex(where: { $0.caseInsensitiveCompare("SECURE_RESOURCES") == .orderedSame }).map {
-            URL(fileURLWithPath: "/" + jsonDirectory.pathComponents[0...$0].dropFirst().joined(separator: "/"), isDirectory: true)
+        var searchRoots: [URL] = [jsonDirectory]
+        var ancestor = jsonDirectory
+        // Android exports place the reference images in SECURE_RESOURCES;
+        // depending on the export, it is beside the JSON folder or beside
+        // the selected manual. Probe both layouts, case-insensitively.
+        for _ in 0..<6 {
+            searchRoots.append(ancestor.appendingPathComponent("SECURE_RESOURCES", isDirectory: true))
+            searchRoots.append(ancestor.appendingPathComponent("secure_resources", isDirectory: true))
+            let parent = ancestor.deletingLastPathComponent()
+            if parent.path == ancestor.path { break }
+            ancestor = parent
         }
-        let searchRoots = [jsonDirectory, secureDirectory].compactMap { $0 }
+        if let secureIndex = jsonDirectory.pathComponents.firstIndex(where: { $0.caseInsensitiveCompare("SECURE_RESOURCES") == .orderedSame }) {
+            let secureURL = URL(fileURLWithPath: "/" + jsonDirectory.pathComponents[0...secureIndex].dropFirst().joined(separator: "/"), isDirectory: true)
+            searchRoots.insert(secureURL, at: 0)
+        }
+        var uniqueRoots: [URL] = []
+        for root in searchRoots where !uniqueRoots.contains(where: { $0.standardizedFileURL.path == root.standardizedFileURL.path }) {
+            uniqueRoots.append(root)
+        }
         var vectors = Array(repeating: [Float](), count: value.imageFiles.count)
         for (index, rawName) in value.imageFiles.enumerated() {
             if index < value.imageEmbeddings.count, !value.imageEmbeddings[index].isEmpty {
@@ -142,8 +176,8 @@ final class MVDLocalStore: ObservableObject {
                 continue
             }
             let name = rawName.replacingOccurrences(of: "\\", with: "/")
-            let candidates = searchRoots.map { $0.appendingPathComponent(name) } +
-                searchRoots.map { $0.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent) }
+            let candidates = uniqueRoots.map { $0.appendingPathComponent(name) } +
+                uniqueRoots.map { $0.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent) }
             guard let imageURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
                   let image = UIImage(contentsOfFile: imageURL.path),
                   let vector = MVDOnnxEmbedding.shared.vector(for: image) else { continue }
@@ -171,10 +205,10 @@ final class MVDLocalStore: ObservableObject {
         // Android's text flow is field-specific. It does not rank arbitrary
         // metadata and it never falls through to an old image search.
         let scoped = training.filter { item in
-            matchesManual(item, wanted: selectedManual, cmmNumber: selectedCMM) &&
-            matchesAircraft(item, expected: aircraft) &&
-            (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose ||
-             normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA")
+            let route = routeByTrainingID[item.id]
+            matchesManual(item, route: route, wanted: selectedManual, cmmNumber: selectedCMM) &&
+            matchesAircraft(item, route: route, expected: aircraft) &&
+            matchesNose(item, route: route, wanted: selectedNose)
             && (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty)
         }
         if !e.isEmpty {
@@ -210,9 +244,10 @@ final class MVDLocalStore: ObservableObject {
         let wantedCMM = normalized(cmmNumber)
         let aircraft = aircraftForNose(nose)
         let candidates = training.filter { item in
-            matchesManual(item, wanted: wantedManual, cmmNumber: wantedCMM) &&
-            matchesAircraft(item, expected: aircraft) &&
-            (wantedNose.isEmpty || normalized(item.aircraftNose) == wantedNose || normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA") &&
+            let route = routeByTrainingID[item.id]
+            matchesManual(item, route: route, wanted: wantedManual, cmmNumber: wantedCMM) &&
+            matchesAircraft(item, route: route, expected: aircraft) &&
+            matchesNose(item, route: route, wanted: wantedNose) &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
         return candidates.compactMap { item -> (Double, MVDTrainingPayload)? in
@@ -231,8 +266,9 @@ final class MVDLocalStore: ObservableObject {
         let wantedManual = normalizedManual(manual)
         let wantedNose = normalized(nose)
         return training.contains {
-            normalizedManual($0.manualType) == wantedManual &&
-            (normalized($0.aircraftNose) == wantedNose || normalized($0.aircraftNose).isEmpty || normalized($0.aircraftNose) == "NA")
+            let route = routeByTrainingID[$0.id]
+            normalizedManual(route?.manual ?? $0.manualType) == wantedManual &&
+            matchesNose($0, route: route, wanted: wantedNose)
         }
     }
 
@@ -248,10 +284,10 @@ final class MVDLocalStore: ObservableObject {
         let selectedNose = normalized(nose)
         let selectedCMM = normalized(cmmNumber)
         return training.contains { item in
-            guard (normalized(item.aircraftNose) == selectedNose ||
-                  normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA"),
+            let route = routeByTrainingID[item.id]
+            guard matchesNose(item, route: route, wanted: selectedNose),
                   (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty),
-                  normalizedManual(item.manualType) != selectedManual else { return false }
+                  normalizedManual(route?.manual ?? item.manualType) != selectedManual else { return false }
             if !e.isEmpty { return normalized(item.eicasMessage).contains(e) }
             if !f.isEmpty { return normalized(item.faultCode) == f }
             if !m.isEmpty { return normalized(item.matMessage) == m || normalized(item.description) == m }
@@ -272,10 +308,10 @@ final class MVDLocalStore: ObservableObject {
     /// CMM is the only manual whose records carry a CMM number; all other
     /// manuals must reject those records even when an old JSON omitted its
     /// manual metadata. Folder-derived metadata is applied during import.
-    private func matchesManual(_ item: MVDTrainingPayload, wanted: String, cmmNumber: String) -> Bool {
-        let itemManual = inferredManual(for: item)
+    private func matchesManual(_ item: MVDTrainingPayload, route: MVDTrainingRoute?, wanted: String, cmmNumber: String) -> Bool {
+        let itemManual = normalizedManual(route?.manual ?? inferredManual(for: item))
         guard wanted.isEmpty || itemManual == wanted else { return false }
-        let itemCMM = inferredCMMNumber(for: item)
+        let itemCMM = normalized(route?.cmmNumber ?? inferredCMMNumber(for: item))
         if wanted == "CMM" {
             return !cmmNumber.isEmpty && itemCMM == cmmNumber
         }
@@ -288,14 +324,32 @@ final class MVDLocalStore: ObservableObject {
             ?? MVDLocalFleetCatalog.all.first { normalized($0.nose) == normalized(nose) }
     }
 
-    private func matchesAircraft(_ item: MVDTrainingPayload, expected: MVDFleetAircraft?) -> Bool {
+    private func matchesNose(_ item: MVDTrainingPayload, route: MVDTrainingRoute?, wanted: String) -> Bool {
+        guard !wanted.isEmpty else { return true }
+        // The Android hierarchy is model-scoped for AMM/AIPC/WDM/etc.; the
+        // folder is TrainingData/AA/Boeing/B777-200/AMM and therefore has no
+        // nose component. In that case FleetData has already resolved the
+        // requested nose to the model, so a stale JSON nose must not exclude
+        // a valid record from the model folder.
+        if let route, !route.nose.isEmpty { return normalized(route.nose) == wanted }
+        if route != nil { return true }
+        let stored = normalized(item.aircraftNose)
+        return stored == wanted || stored.isEmpty || stored == "NA"
+    }
+
+    private func matchesAircraft(_ item: MVDTrainingPayload, route: MVDTrainingRoute?, expected: MVDFleetAircraft?) -> Bool {
         guard let expected else { return true }
-        let itemModel = normalized(item.model)
-        let itemManufacturer = normalized(item.manufacturer)
-        let itemCustomer = normalized(item.customerCode)
-        return itemModel == normalized(expected.model) &&
-            itemManufacturer == normalized(expected.manufacturer) &&
-            itemCustomer == normalized(expected.customer)
+        let itemModel = normalized(route?.model ?? item.model)
+        let itemManufacturer = normalized(route?.manufacturer ?? item.manufacturer)
+        let itemCustomer = normalized(route?.customer ?? item.customerCode)
+        let identityMatches = (itemManufacturer.isEmpty || itemManufacturer == normalized(expected.manufacturer)) &&
+            (itemCustomer.isEmpty || itemCustomer == normalized(expected.customer)) &&
+            (itemModel.isEmpty || itemModel == "NA" || itemModel == normalized(expected.model))
+        // CMM is physically stored beside the model folders, so its folder
+        // cannot carry B777-200 in the path. The selected cabin/CMM number
+        // still scopes those records; do not reject them merely for that
+        // intentionally absent path component.
+        return identityMatches
     }
 
     /// Some Android exports retain a stale manualType in JSON while the
