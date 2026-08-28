@@ -57,7 +57,7 @@ final class MVDMobileSAM {
                 outputNames: Set(encoderOutputNames),
                 runOptions: nil
             )
-            guard let encoderOutputName = encoderOutputNames.first,
+            guard let encoderOutputName = encoderOutputNames.sorted().first(where: { $0.lowercased().contains("embedding") }) ?? encoderOutputNames.sorted().first,
                   let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
             let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
@@ -97,7 +97,10 @@ final class MVDMobileSAM {
                 outputNames: Set(decoderOutputNames),
                 runOptions: nil
             )
-            guard let maskOutputName = decoderOutputNames.first,
+            guard let maskOutputName = decoderOutputNames.sorted().first(where: { name in
+                guard let value = decoderOutputs[name], let shape = try? value.tensorTypeAndShapeInfo().shape.map({ $0.intValue }) else { return false }
+                return shape.count >= 3 && (shape.last ?? 0) >= 32 && (shape.dropLast().last ?? 0) >= 32
+            }) ?? decoderOutputNames.sorted().first,
                   let maskValue = decoderOutputs[maskOutputName] else { return nil }
             let maskData = try maskValue.tensorData()
             let maskInfo = try maskValue.tensorTypeAndShapeInfo()
@@ -118,7 +121,8 @@ final class MVDMobileSAM {
                 maskWidth: maskWidth,
                 maskHeight: maskHeight,
                 source: sourceCGImage,
-                prep: prep
+                prep: prep,
+                normalizedPoint: normalizedPoint
             )
         } catch {
             print("MobileSAM inference error: \(error.localizedDescription)")
@@ -176,7 +180,8 @@ final class MVDMobileSAM {
         maskWidth: Int,
         maskHeight: Int,
         source: CGImage,
-        prep: Prep
+        prep: Prep,
+        normalizedPoint: CGPoint
     ) -> UIImage? {
         let width = source.width
         let height = source.height
@@ -195,6 +200,38 @@ final class MVDMobileSAM {
             )
         }
 
+        // MobileSAM can return a mask containing nearby objects. Keep only the
+        // connected component containing (or nearest to) the user's tap.
+        let tapModelX = min(max(normalizedPoint.x * CGFloat(source.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
+        let tapModelY = min(max(normalizedPoint.y * CGFloat(source.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+        let tapX = min(max(Int(tapModelX / CGFloat(inputSize) * CGFloat(maskWidth)), 0), maskWidth - 1)
+        let tapY = min(max(Int(tapModelY / CGFloat(inputSize) * CGFloat(maskHeight)), 0), maskHeight - 1)
+        var seed: (Int, Int)?
+        for radius in 0...18 where seed == nil {
+            for dy in -radius...radius where seed == nil {
+                for dx in -radius...radius {
+                    let x = tapX + dx, y = tapY + dy
+                    guard x >= 0, x < maskWidth, y >= 0, y < maskHeight else { continue }
+                    if maskValue(x: x, y: y) > threshold { seed = (x, y); break }
+                }
+            }
+        }
+        guard let seed else { return nil }
+        var selectedMask = Array(repeating: false, count: maskWidth * maskHeight)
+        var queue = [seed]
+        selectedMask[seed.1 * maskWidth + seed.0] = true
+        var cursor = 0
+        while cursor < queue.count {
+            let (x, y) = queue[cursor]; cursor += 1
+            for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                guard nx >= 0, nx < maskWidth, ny >= 0, ny < maskHeight else { continue }
+                let index = ny * maskWidth + nx
+                guard !selectedMask[index], maskValue(x: nx, y: ny) > threshold else { continue }
+                selectedMask[index] = true
+                queue.append((nx, ny))
+            }
+        }
+
         var minX = width
         var minY = height
         var maxX = 0
@@ -202,7 +239,7 @@ final class MVDMobileSAM {
         for y in 0..<height {
             for x in 0..<width {
                 let (mx, my) = maskCoordinate(x: x, y: y)
-                if maskValue(x: mx, y: my) > threshold {
+                if selectedMask[my * maskWidth + mx] {
                     minX = min(minX, x)
                     minY = min(minY, y)
                     maxX = max(maxX, x)
