@@ -29,17 +29,7 @@ jobs:
           unzip -oq SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
           rm -rf build
           mkdir -p build
-          xcodebuild \
-            -workspace SmartLookApp.xcworkspace \
-            -scheme SmartLookApp \
-            -sdk iphoneos \
-            -configuration Release \
-            -derivedDataPath build/DerivedData \
-            CONFIGURATION_BUILD_DIR="$PWD/build/App" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            DEVELOPMENT_TEAM="" \
-            clean build 2>&1 | tee build/xcodebuild.log
+          xcodebuild             -workspace SmartLookApp.xcworkspace             -scheme SmartLookApp             -sdk iphoneos             -configuration Release             -derivedDataPath build/DerivedData             CONFIGURATION_BUILD_DIR="$PWD/build/App"             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             DEVELOPMENT_TEAM=""             clean build 2>&1 | tee build/xcodebuild.log
 
       - name: Publish build diagnostics
         if: always()
@@ -54,7 +44,7 @@ jobs:
           set -euo pipefail
           mkdir -p build/Payload
           cp -R build/App/SmartLookApp.app build/Payload/
-          /usr/bin/zip -qry build/SmartLookApp-unsigned.ipa build/Payload
+          (cd build && /usr/bin/zip -qry SmartLookApp-unsigned.ipa Payload)
 
       - name: Publish IPA artifact
         uses: actions/upload-artifact@v4
@@ -62,4 +52,3 @@ jobs:
           name: SmartLookApp-unsigned-ipa
           path: build/SmartLookApp-unsigned.ipa
           if-no-files-found: error
-
