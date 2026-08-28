@@ -100,16 +100,18 @@ final class MVDMobileSAM {
             guard let maskOutputName = decoderOutputNames.first,
                   let maskValue = decoderOutputs[maskOutputName] else { return nil }
             let maskData = try maskValue.tensorData()
-            guard let maskInfo = try maskValue.tensorTypeAndShapeInfo() else { return nil }
+            let maskInfo = try maskValue.tensorTypeAndShapeInfo()
             let maskShape = maskInfo.shape.map { $0.intValue }
             guard maskShape.count >= 2 else { return nil }
             let maskHeight = maskShape[maskShape.count - 2]
             let maskWidth = maskShape[maskShape.count - 1]
             guard maskWidth > 0,
                   maskHeight > 0 else { return nil }
-            let maskValues = maskData.withUnsafeBytes { raw in
-                Array(raw.bindMemory(to: Float.self))
-            }
+            let maskPointer = maskData.bytes.assumingMemoryBound(to: Float.self)
+            let maskValues = Array(UnsafeBufferPointer(
+                start: maskPointer,
+                count: maskData.length / MemoryLayout<Float>.size
+            ))
             guard maskValues.count >= maskWidth * maskHeight else { return nil }
             return render(
                 maskValues: maskValues,
