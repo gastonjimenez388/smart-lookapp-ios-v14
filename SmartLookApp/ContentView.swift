@@ -755,11 +755,9 @@ private struct ImageExtractionView: View {
     let image: UIImage
     let onAccept: (UIImage) -> Void
     let onCancel: () -> Void
-    @State private var rect = CGRect(x: 0.18, y: 0.18, width: 0.64, height: 0.64)
-    @State private var dragStartRect: CGRect?
-    @State private var resizeStartRect: CGRect?
+    @State private var selectedPoint: CGPoint?
     @State private var isProcessing = false
-    @State private var extractionMessage = "Move the box over the piece, then tap EXTRACT SILHOUETTE"
+    @State private var extractionMessage = "Tap the piece you want to extract"
 
     var body: some View {
         NavigationStack {
@@ -767,26 +765,24 @@ private struct ImageExtractionView: View {
                 ZStack {
                     Color.black
                     Image(uiImage: image).resizable().scaledToFit()
-                    Rectangle().fill(.cyan.opacity(0.08)).contentShape(Rectangle()).overlay(Rectangle().stroke(.cyan, lineWidth: 3))
-                        .frame(width: proxy.size.width * rect.width, height: proxy.size.height * rect.height)
-                        .position(x: proxy.size.width * (rect.minX + rect.width / 2), y: proxy.size.height * (rect.minY + rect.height / 2))
-                        .gesture(DragGesture().onChanged { value in
-                            if dragStartRect == nil { dragStartRect = rect }
-                            guard let start = dragStartRect else { return }
-                            rect.origin.x = min(max(start.minX + value.translation.width / proxy.size.width, 0), 1 - rect.width)
-                            rect.origin.y = min(max(start.minY + value.translation.height / proxy.size.height, 0), 1 - rect.height)
-                        }.onEnded { _ in dragStartRect = nil })
-                    Circle().fill(.cyan).frame(width: 24, height: 24).overlay(Circle().stroke(.white, lineWidth: 2))
-                        .position(x: proxy.size.width * rect.maxX, y: proxy.size.height * rect.maxY)
-                        .gesture(DragGesture().onChanged { value in
-                            if resizeStartRect == nil { resizeStartRect = rect }
-                            guard let start = resizeStartRect else { return }
-                            let newWidth = min(max(start.width + value.translation.width / proxy.size.width, 0.12), 1 - start.minX)
-                            let newHeight = min(max(start.height + value.translation.height / proxy.size.height, 0.12), 1 - start.minY)
-                            rect.size = CGSize(width: newWidth, height: newHeight)
-                        }.onEnded { _ in resizeStartRect = nil })
+                    if let selectedPoint {
+                        Circle().fill(.cyan).frame(width: 22, height: 22)
+                            .overlay(Circle().stroke(.white, lineWidth: 2))
+                            .position(x: selectedPoint.x * proxy.size.width, y: selectedPoint.y * proxy.size.height)
+                    }
                     if isProcessing { ProgressView().tint(.white).scaleEffect(1.5) }
                 }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                    guard !isProcessing else { return }
+                    let imageRect = displayedImageRect(in: proxy.size)
+                    guard imageRect.contains(value.location) else { return }
+                    selectedPoint = CGPoint(
+                        x: value.location.x / proxy.size.width,
+                        y: value.location.y / proxy.size.height
+                    )
+                    extractionMessage = "Piece selected. Tap EXTRACT SILHOUETTE"
+                })
             }
             .navigationTitle("EXTRACT SILHOUETTE")
             .safeAreaInset(edge: .bottom) {
@@ -796,19 +792,19 @@ private struct ImageExtractionView: View {
                         isProcessing = true
                         extractionMessage = "Segmenting piece…"
                         DispatchQueue.global(qos: .userInitiated).async {
-                            let extracted = MVDImageExtractor.extract(image)
+                            let extracted = MVDImageExtractor.extract(image, normalizedPoint: selectedPoint)
                             DispatchQueue.main.async {
                                 isProcessing = false
                                 if let extracted {
                                     extractionMessage = "Silhouette extracted on black background"
                                     onAccept(extracted)
                                 } else {
-                                    extractionMessage = "Could not segment automatically; adjust the box and retry"
+                                    extractionMessage = "Could not segment that point; tap the piece and retry"
                                 }
                             }
                         }
                     } label: { Label("EXTRACT SILHOUETTE", systemImage: "wand.and.stars") }
-                    .buttonStyle(.borderedProminent).disabled(isProcessing)
+                    .buttonStyle(.borderedProminent).disabled(isProcessing || selectedPoint == nil)
                 }.padding().background(.black.opacity(0.82))
             }
             .toolbar {
@@ -816,17 +812,39 @@ private struct ImageExtractionView: View {
             }
         }
     }
+
+    private func displayedImageRect(in size: CGSize) -> CGRect {
+        let imageSize = image.size
+        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
+        let scale = min(size.width / imageSize.width, size.height / imageSize.height)
+        let displayed = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(
+            x: (size.width - displayed.width) / 2,
+            y: (size.height - displayed.height) / 2,
+            width: displayed.width,
+            height: displayed.height
+        )
+    }
 }
 
 private enum MVDImageExtractor {
-    static func extract(_ image: UIImage) -> UIImage? {
+    static func extract(_ image: UIImage, normalizedPoint: CGPoint?) -> UIImage? {
         guard #available(iOS 17.0, *), let cgImage = image.cgImage else { return nil }
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         do {
             try handler.perform([request])
-            guard let observation = request.results?.first,
-                  let mask = try? observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler) else { return nil }
+            guard let observation = request.results?.first else { return nil }
+            let instances: IndexSet
+            if let normalizedPoint {
+                // Vision uses a bottom-left origin; the UI point uses a top-left origin.
+                let visionPoint = CGPoint(x: normalizedPoint.x, y: 1 - normalizedPoint.y)
+                guard let instance = observation.instanceAtPoint(visionPoint) else { return nil }
+                instances = IndexSet(integer: instance.intValue)
+            } else {
+                instances = observation.allInstances
+            }
+            guard let mask = try? observation.generateScaledMaskForImage(forInstances: instances, from: handler) else { return nil }
             let source = CIImage(cgImage: cgImage)
             let maskImage = CIImage(cvPixelBuffer: mask)
             let background = CIImage(color: .black).cropped(to: source.extent)
