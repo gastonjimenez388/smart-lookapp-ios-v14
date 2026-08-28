@@ -230,6 +230,7 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var aadrLink: String = ""
     var description: String = ""
     var imageFiles: [String] = []
+    var imageEmbeddings: [[Float]] = []
 
     /// First real web document link, matching Android's extractDocumentUrl().
     var documentURL: URL? {
