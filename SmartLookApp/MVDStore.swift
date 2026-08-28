@@ -68,11 +68,11 @@ final class MVDLocalStore: ObservableObject {
                 guard let data = try? Data(contentsOf: url) else { continue }
                 let route = inferredRoute(for: url)
                 if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
-                    imported.append(contentsOf: values.map { apply(route: route, to: $0) })
+                    imported.append(contentsOf: values.map { hydrateImages(in: apply(route: route, to: $0), jsonURL: url) })
                 } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
-                    imported.append(apply(route: route, to: value))
+                    imported.append(hydrateImages(in: apply(route: route, to: value), jsonURL: url))
                 } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
-                    imported.append(value.asPayload(manualType: route.manual, route: route))
+                    imported.append(hydrateImages(in: value.asPayload(manualType: route.manual, route: route), jsonURL: url))
                 } else if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     // MaintMessage and some CMM libraries are dictionaries
                     // keyed by the message/document number rather than one
@@ -85,7 +85,7 @@ final class MVDLocalStore: ObservableObject {
                         var payload = record.asPayload(manualType: route.manual, route: route)
                         if payload.recordId.isEmpty { payload.recordId = key }
                         if payload.matMessage.isEmpty { payload.matMessage = key }
-                        imported.append(payload)
+                        imported.append(hydrateImages(in: payload, jsonURL: url))
                     }
                 }
             }
@@ -122,6 +122,35 @@ final class MVDLocalStore: ObservableObject {
         let model = components.first(where: { modelNames.contains($0.replacingOccurrences(of: " ", with: "-").uppercased()) }) ?? aircraft?.model ?? ""
         let cmmNumber = components.first(where: { $0.range(of: #"^CMM\d{2}-\d{2}-\d{2}$"#, options: .regularExpression) != nil })?.dropFirst(3).description ?? ""
         return MVDTrainingRoute(customer: customer, manufacturer: manufacturer, model: model, nose: nose, manual: manual, cmmNumber: cmmNumber)
+    }
+
+    /// Android compares each JSON record with the real images in its
+    /// manual/SECURE_RESOURCES folder. Older exports may omit imageEmbeddings;
+    /// generate the same local vectors from those files during import.
+    private func hydrateImages(in original: MVDTrainingPayload, jsonURL: URL) -> MVDTrainingPayload {
+        var value = original
+        guard !value.imageFiles.isEmpty else { return value }
+        let jsonDirectory = jsonURL.deletingLastPathComponent()
+        let secureDirectory = jsonDirectory.pathComponents.firstIndex(where: { $0.caseInsensitiveCompare("SECURE_RESOURCES") == .orderedSame }).map {
+            URL(fileURLWithPath: "/" + jsonDirectory.pathComponents[0...$0].dropFirst().joined(separator: "/"), isDirectory: true)
+        }
+        let searchRoots = [jsonDirectory, secureDirectory].compactMap { $0 }
+        var vectors = Array(repeating: [Float](), count: value.imageFiles.count)
+        for (index, rawName) in value.imageFiles.enumerated() {
+            if index < value.imageEmbeddings.count, !value.imageEmbeddings[index].isEmpty {
+                vectors[index] = value.imageEmbeddings[index]
+                continue
+            }
+            let name = rawName.replacingOccurrences(of: "\\", with: "/")
+            let candidates = searchRoots.map { $0.appendingPathComponent(name) } +
+                searchRoots.map { $0.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent) }
+            guard let imageURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+                  let image = UIImage(contentsOfFile: imageURL.path),
+                  let vector = MVDOnnxEmbedding.shared.vector(for: image) else { continue }
+            vectors[index] = vector
+        }
+        if vectors.contains(where: { !$0.isEmpty }) { value.imageEmbeddings = vectors }
+        return value
     }
 
     func search(eicas: String, fim: String, maint: String, manual: String, nose: String, cmmNumber: String = "") -> [MVDTrainingPayload] {
