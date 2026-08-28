@@ -834,13 +834,23 @@ private enum MVDImageExtractor {
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         do {
             try handler.perform([request])
-            guard let observation = request.results?.first else { return nil }
+            guard let observation = request.results?.first as? VNInstanceMaskObservation else { return nil }
             let instances: IndexSet
             if let normalizedPoint {
                 // Vision uses a bottom-left origin; the UI point uses a top-left origin.
                 let visionPoint = CGPoint(x: normalizedPoint.x, y: 1 - normalizedPoint.y)
-                guard let instance = observation.instanceAtPoint(visionPoint) else { return nil }
-                instances = IndexSet(integer: instance.intValue)
+                let maskBuffer = observation.instanceMask
+                let width = CVPixelBufferGetWidth(maskBuffer)
+                let height = CVPixelBufferGetHeight(maskBuffer)
+                let pixelX = min(max(Int(visionPoint.x * CGFloat(width)), 0), width - 1)
+                let pixelY = min(max(Int(visionPoint.y * CGFloat(height)), 0), height - 1)
+                CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
+                guard let baseAddress = CVPixelBufferGetBaseAddress(maskBuffer) else { return nil }
+                let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
+                let pixel = baseAddress.assumingMemoryBound(to: UInt8.self)[pixelY * bytesPerRow + pixelX]
+                guard pixel > 0 else { return nil }
+                instances = IndexSet(integer: Int(pixel))
             } else {
                 instances = observation.allInstances
             }
