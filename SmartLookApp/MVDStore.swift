@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import ZIPFoundation
 
 /// Android v12.2 visual ranking contract. Lower values are better distances.
 enum MVDVisualSearchFormula {
@@ -34,6 +35,7 @@ final class MVDLocalStore: ObservableObject {
     @Published private(set) var searchFeedback: [String: Bool] = [:]
 
     init() {
+        MVDPrivateArchiveImporter.importPendingCMMArchives()
         loadPrivateTrainingIndex()
     }
 
@@ -252,6 +254,40 @@ final class MVDLocalStore: ObservableObject {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(training) {
             try? data.write(to: folder.appendingPathComponent("training-index.json"), options: .atomic)
+        }
+    }
+}
+
+/// Imports archives copied by Apple Devices into the app's Documents folder.
+/// The archive is kept entirely on-device; no training data is sent to GitHub.
+private enum MVDPrivateArchiveImporter {
+    static func importPendingCMMArchives() {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let files = (try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+        for archiveURL in files where archiveURL.pathExtension.caseInsensitiveCompare("zip") == .orderedSame {
+            guard archiveURL.lastPathComponent.lowercased().contains("cmm") else { continue }
+            importArchive(archiveURL, documents: documents)
+        }
+    }
+
+    private static func importArchive(_ archiveURL: URL, documents: URL) {
+        guard let archive = Archive(url: archiveURL, accessMode: .read) else { return }
+        let regularEntries = archive.filter { $0.type == .file }
+        guard let firstPath = regularEntries.first?.path else { return }
+        let firstComponent = firstPath.split(separator: "/").first.map(String.init)?.uppercased()
+        let trainingRoot = documents.appendingPathComponent("TrainingData", isDirectory: true)
+        let destinationRoot = trainingRoot.appendingPathComponent("AA/Boeing", isDirectory: true)
+            .appendingPathComponent(firstComponent == "CMM" ? "" : "CMM", isDirectory: true)
+        try? FileManager.default.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
+
+        for entry in regularEntries {
+            let relative = entry.path.replacingOccurrences(of: "\\", with: "/")
+            guard !relative.hasPrefix("/"), !relative.contains("../") else { continue }
+            let output = destinationRoot.appendingPathComponent(relative)
+            let resolvedDestination = output.standardizedFileURL.path
+            guard resolvedDestination.hasPrefix(destinationRoot.standardizedFileURL.path) else { continue }
+            try? FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try? archive.extract(entry, to: output)
         }
     }
 }
