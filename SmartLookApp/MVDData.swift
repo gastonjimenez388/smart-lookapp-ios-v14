@@ -364,8 +364,8 @@ enum MVDCMMApplicability {
         return nil
     }
 
-    static func buildTrainingFolder(document: MVDCMMDocument, customerCode: String = "DEMO") -> String {
-        "Application Support/TrainingData/\(customerCode)/Boeing/CMM/\(document.filename)"
+    static func buildTrainingFolder(document: MVDCMMDocument, customerCode: String = "AA") -> String {
+        "Documents/TrainingData/\(customerCode)/Boeing/CMM/\(document.filename)"
     }
 }
 
