@@ -210,7 +210,10 @@ final class MVDMobileSAM {
         let tapX = min(max(Int(tapModelX / CGFloat(inputSize) * CGFloat(maskWidth)), 0), maskWidth - 1)
         let tapY = min(max(Int(tapModelY / CGFloat(inputSize) * CGFloat(maskHeight)), 0), maskHeight - 1)
         var seed: (Int, Int)?
-        for radius in 0...18 where seed == nil {
+        // Android sends the exact tap to MobileSAM. A wide fallback radius here
+        // could jump to a nearby mask (for example a recline actuator beside a
+        // roller), so keep only a tiny anti-aliasing tolerance.
+        for radius in 0...3 where seed == nil {
             for dy in -radius...radius where seed == nil {
                 for dx in -radius...radius {
                     let x = tapX + dx, y = tapY + dy
