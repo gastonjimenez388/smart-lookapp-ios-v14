@@ -137,11 +137,13 @@ final class MVDLocalStore: ObservableObject {
         else { selectedManual = normalizedManual(manual) }
         let selectedNose = normalized(nose)
         let selectedCMM = normalized(cmmNumber)
+        let aircraft = aircraftForNose(nose)
 
         // Android's text flow is field-specific. It does not rank arbitrary
         // metadata and it never falls through to an old image search.
         let scoped = training.filter { item in
             matchesManual(item, wanted: selectedManual, cmmNumber: selectedCMM) &&
+            matchesAircraft(item, expected: aircraft) &&
             (selectedNose.isEmpty || normalized(item.aircraftNose) == selectedNose ||
              normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA")
             && (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty)
@@ -177,8 +179,10 @@ final class MVDLocalStore: ObservableObject {
         let wantedManual = normalizedManual(manual)
         let wantedNose = normalized(nose)
         let wantedCMM = normalized(cmmNumber)
+        let aircraft = aircraftForNose(nose)
         let candidates = training.filter { item in
             matchesManual(item, wanted: wantedManual, cmmNumber: wantedCMM) &&
+            matchesAircraft(item, expected: aircraft) &&
             (wantedNose.isEmpty || normalized(item.aircraftNose) == wantedNose || normalized(item.aircraftNose).isEmpty || normalized(item.aircraftNose) == "NA") &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
@@ -247,6 +251,22 @@ final class MVDLocalStore: ObservableObject {
             return !cmmNumber.isEmpty && itemCMM == cmmNumber
         }
         return itemCMM.isEmpty
+    }
+
+    private func aircraftForNose(_ nose: String) -> MVDFleetAircraft? {
+        let catalog = MVDLocalFleetCatalog.load()
+        return catalog.first { normalized($0.nose) == normalized(nose) }
+            ?? MVDLocalFleetCatalog.all.first { normalized($0.nose) == normalized(nose) }
+    }
+
+    private func matchesAircraft(_ item: MVDTrainingPayload, expected: MVDFleetAircraft?) -> Bool {
+        guard let expected else { return true }
+        let itemModel = normalized(item.model)
+        let itemManufacturer = normalized(item.manufacturer)
+        let itemCustomer = normalized(item.customerCode)
+        return (itemModel.isEmpty || itemModel == "NA" || itemModel == normalized(expected.model)) &&
+            (itemManufacturer.isEmpty || itemManufacturer == "NA" || itemManufacturer == normalized(expected.manufacturer)) &&
+            (itemCustomer.isEmpty || itemCustomer == "NA" || itemCustomer == normalized(expected.customer))
     }
 
     /// Some Android exports retain a stale manualType in JSON while the
