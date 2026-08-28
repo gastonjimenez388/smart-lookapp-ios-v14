@@ -148,6 +148,163 @@ final class MVDLocalStore: ObservableObject {
         return (imported, importedRoutes)
     }
 
+    /// Mirrors Android v12.2 `findMaintMessageRecord()` directly on the
+    /// private iPad files. MaintMessage is not a normal training collection:
+    /// the first two code digits select ATAxx and the code is then matched
+    /// against the record's `maintMsg` field or the key of a dictionary JSON.
+    /// This direct path keeps the result correct even when a legacy JSON has
+    /// not been decoded into the generic training index.
+    private func findMaintMessagePayload(code: String, nose: String) -> (MVDTrainingPayload, MVDTrainingRoute)? {
+        let cleanedCode = normalized(code)
+        guard cleanedCode.count >= 2 else { return nil }
+        let ataFolder = "ATA\(cleanedCode.prefix(2))"
+        let directories = maintMessageDirectories(nose: nose, ataFolder: ataFolder)
+        let decoder = JSONDecoder()
+
+        for directory in directories {
+            let files = (try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isRegularFileKey]
+            )) ?? []
+            for file in files where file.pathExtension.caseInsensitiveCompare("json") == .orderedSame {
+                guard let data = try? Data(contentsOf: file) else { continue }
+                let route = inferredRoute(for: file)
+
+                // Historical Android exports may store one record per JSON.
+                if let record = try? decoder.decode(MVDAndroidTrainingRecord.self, from: data),
+                   let value = maintPayload(record: record, key: "", route: route) {
+                    if normalized(value.matMessage) == cleanedCode {
+                        return (value, route)
+                    }
+                }
+
+                // Other exports store all messages under their message code.
+                guard let object = try? JSONSerialization.jsonObject(with: data) else { continue }
+                if let dictionary = object as? [String: Any] {
+                    for (key, rawValue) in dictionary {
+                        guard normalized(key) == cleanedCode else { continue }
+                        if let nested = rawValue as? [String: Any],
+                           let nestedData = try? JSONSerialization.data(withJSONObject: nested),
+                           let record = try? decoder.decode(MVDAndroidTrainingRecord.self, from: nestedData),
+                           let value = maintPayload(record: record, key: key, route: route) {
+                            return (value, route)
+                        }
+                        if let scalar = rawValue as? String {
+                            var value = MVDTrainingPayload()
+                            value.recordId = key
+                            value.matMessage = key
+                            value.description = scalar
+                            value.manualType = "MAINT"
+                            value.customerCode = route.customer
+                            value.manufacturer = route.manufacturer
+                            value.model = route.model
+                            value.aircraftNose = route.nose
+                            return (value, route)
+                        }
+                    }
+
+                    // A single object can use maintMsg/maintMessage rather
+                    // than a dictionary key. Match the Android field aliases.
+                    if let record = try? decoder.decode(MVDAndroidTrainingRecord.self, from: data),
+                       let value = maintPayload(record: record, key: "", route: route),
+                       normalized(value.matMessage) == cleanedCode {
+                        return (value, route)
+                    }
+                }
+
+                if let array = object as? [[String: Any]] {
+                    for entry in array {
+                        guard let entryData = try? JSONSerialization.data(withJSONObject: entry),
+                              let record = try? decoder.decode(MVDAndroidTrainingRecord.self, from: entryData),
+                              let value = maintPayload(record: record, key: "", route: route),
+                              normalized(value.matMessage) == cleanedCode else { continue }
+                        return (value, route)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func maintPayload(record: MVDAndroidTrainingRecord, key: String, route: MVDTrainingRoute) -> MVDTrainingPayload? {
+        var value = record.asPayload(manualType: "MAINT", route: route)
+        if !key.isEmpty { value.recordId = key }
+        if value.matMessage.isEmpty { value.matMessage = key }
+        return value.matMessage.isEmpty ? nil : value
+    }
+
+    /// Finds both customer-first and legacy model-first layouts while keeping
+    /// the selected aircraft model in the route. The lookup is case-insensitive
+    /// because Windows/Apple Devices copies can change folder casing.
+    private func maintMessageDirectories(nose: String, ataFolder: String) -> [URL] {
+        let expected = aircraftForNose(nose)
+        let expectedModel = expected.map { normalized($0.model) } ?? ""
+        let expectedCustomer = normalized(expected?.customer ?? "AA")
+        let expectedManufacturer = normalized(expected?.manufacturer ?? "Boeing")
+        var result: [URL] = []
+        let fileManager = FileManager.default
+
+        for root in privateTrainingRoots() {
+            // Fast path for the two layouts used by the Android export and by
+            // the current iPad copy. This also avoids relying on a recursive
+            // scan when the folder contains a large secure image collection.
+            if let model = expected?.model, !model.isEmpty {
+                let directBases = [
+                    root.appendingPathComponent("\(expectedCustomer)/\(expectedManufacturer)/\(model)", isDirectory: true),
+                    root.appendingPathComponent("\(expectedManufacturer)/\(model)/\(expectedCustomer)", isDirectory: true)
+                ]
+                for base in directBases {
+                    for manualName in ["MaintMessage", "MaintenanceMessages"] {
+                        let directory = base
+                            .appendingPathComponent(manualName, isDirectory: true)
+                            .appendingPathComponent(ataFolder, isDirectory: true)
+                        if (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                            result.append(directory)
+                        }
+                    }
+                }
+            }
+            guard let enumerator = fileManager.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey]
+            ) else { continue }
+            for case let url as URL in enumerator {
+                guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+                let parts = url.pathComponents
+                let normalizedParts = parts.map(normalized)
+                guard normalizedParts.contains("MAINTMESSAGE") || normalizedParts.contains("MAINTENANCEMESSAGES") else { continue }
+                guard normalizedParts.contains(normalized(ataFolder)) else { continue }
+                if !expectedModel.isEmpty && !normalizedParts.contains(expectedModel) { continue }
+                if !expectedCustomer.isEmpty && !normalizedParts.contains(expectedCustomer) { continue }
+                if !expectedManufacturer.isEmpty && !normalizedParts.contains(expectedManufacturer) { continue }
+                if !result.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) {
+                    result.append(url)
+                }
+            }
+        }
+        return result
+    }
+
+    private func privateTrainingRoots() -> [URL] {
+        let fileManager = FileManager.default
+        let bases = [
+            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        ]
+        var roots: [URL] = []
+        for base in bases {
+            if let enumerator = fileManager.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey]) {
+                for case let url as URL in enumerator where url.lastPathComponent.caseInsensitiveCompare("TrainingData") == .orderedSame {
+                    roots.append(url)
+                }
+            }
+        }
+        if roots.isEmpty {
+            roots = bases.map { $0.appendingPathComponent("TrainingData", isDirectory: true) }
+        }
+        return roots
+    }
+
     private func makeAuditItems(from records: [MVDTrainingPayload], routes: [String: MVDTrainingRoute]) -> [MVDAuditItem] {
         let allowedManuals = Set(["AMM", "AIPC", "WDM", "CMM"])
         return records.compactMap { record in
@@ -290,6 +447,11 @@ final class MVDLocalStore: ObservableObject {
         }
         if !m.isEmpty {
             guard m.count >= 2 else { return [] }
+            // Follow Android's dedicated MaintMessage lookup before applying
+            // generic indexed-record filters.
+            if let direct = findMaintMessagePayload(code: m, nose: nose) {
+                return [direct.0]
+            }
             let wantedATA = ataFolder(for: m)
             return scoped.filter { item in
                 let route = routeByTrainingID[item.id]
@@ -363,6 +525,9 @@ final class MVDLocalStore: ObservableObject {
         let wantedNose = normalized(nose)
         let wantedCMM = normalized(cmmNumber)
         let wantedATA = m.isEmpty ? nil : ataFolder(for: m)
+        if !m.isEmpty {
+            return !maintMessageDirectories(nose: nose, ataFolder: wantedATA ?? "").isEmpty
+        }
         return training.contains { item in
             let route = routeByTrainingID[item.id]
             return matchesManual(item, route: route, wanted: wantedManual, cmmNumber: wantedCMM) &&
@@ -622,6 +787,12 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let etopsLink: String?
     let eoLink: String?
     let aadrLink: String?
+    let boeing_doc_link: String?
+    let rii_link: String?
+    let lmp_link: String?
+    let etops_link: String?
+    let eo_link: String?
+    let aadr_link: String?
     let description: String?
     let imageFiles: [String]?
     let imageEmbeddings: [[Float]]?
@@ -649,7 +820,7 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.matMessage = matMessage ?? maintMessage ?? maintenanceMessage ?? maintMsg ?? messageCode ?? ""
         result.eicasMessage = eicasMessage ?? ""
         result.eicasLevel = eicasLevel ?? level ?? ""
-        result.pinpointLink = pinpointLink ?? boeingDocLink ?? ""
+        result.pinpointLink = pinpointLink ?? boeingDocLink ?? boeing_doc_link ?? ""
         result.trainingProcedureLink = trainingProcedureLink ?? ""
         result.pageNumber = pageNumber ?? ""
         result.isRii = isRii ?? false
@@ -659,11 +830,11 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.isGpm = isGpm ?? false
         result.isEo = isEo ?? false
         result.checkLink = checkLink ?? ""
-        result.riiLink = riiLink ?? ""
-        result.lmpLink = lmpLink ?? ""
-        result.etopsLink = etopsLink ?? ""
-        result.eoLink = eoLink ?? ""
-        result.aadrLink = aadrLink ?? ""
+        result.riiLink = riiLink ?? rii_link ?? ""
+        result.lmpLink = lmpLink ?? lmp_link ?? ""
+        result.etopsLink = etopsLink ?? etops_link ?? ""
+        result.eoLink = eoLink ?? eo_link ?? ""
+        result.aadrLink = aadrLink ?? aadr_link ?? ""
         result.description = description ?? reference ?? task ?? fimTask ?? ""
         if result.ataChapter == "N/A", let ata { result.ataChapter = ata }
         if result.faultCode.isEmpty, let reference, reference.range(of: #"\d{2}\s+\d{3}\s+\d{2}"#, options: .regularExpression) != nil { result.faultCode = reference }
