@@ -690,6 +690,41 @@ struct SearchResult: View {
             if !maint.isEmpty {
                 Text("MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
             }
+            if payload.isRii {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("CRITICAL RII ITEM", systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.red)
+                    if let riiURL = documentURL(from: payload.riiLink) {
+                        Link(destination: riiURL) {
+                            Label("OPEN RII DOCUMENT", systemImage: "link")
+                        }
+                        .foregroundStyle(.red)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+            }
+            if payload.isLmp, let lmpURL = documentURL(from: payload.lmpLink) {
+                Link(destination: lmpURL) {
+                    Label("OPEN LMP DOCUMENT", systemImage: "link")
+                }
+                .foregroundStyle(.orange)
+            }
+            if payload.isEtops, let etopsURL = documentURL(from: payload.etopsLink) {
+                Link(destination: etopsURL) {
+                    Label("OPEN ETOPS DOCUMENT", systemImage: "link")
+                }
+                .foregroundStyle(.orange)
+            }
+            if payload.isEo, let eoURL = documentURL(from: payload.eoLink) {
+                Link(destination: eoURL) {
+                    Label("OPEN EO DOCUMENT", systemImage: "link")
+                }
+                .foregroundStyle(.orange)
+            }
             if payload.isAadr {
                 Label("\(aardManualLabel) ITEM", systemImage: "exclamationmark.triangle.fill")
                     .font(.headline.weight(.bold))
