@@ -206,7 +206,7 @@ final class MVDLocalStore: ObservableObject {
         // metadata and it never falls through to an old image search.
         let scoped = training.filter { item in
             let route = routeByTrainingID[item.id]
-            matchesManual(item, route: route, wanted: selectedManual, cmmNumber: selectedCMM) &&
+            return matchesManual(item, route: route, wanted: selectedManual, cmmNumber: selectedCMM) &&
             matchesAircraft(item, route: route, expected: aircraft) &&
             matchesNose(item, route: route, wanted: selectedNose)
             && (selectedCMM.isEmpty || normalized(item.cmmNumber) == selectedCMM || normalized(item.cmmNumber).isEmpty)
@@ -245,7 +245,7 @@ final class MVDLocalStore: ObservableObject {
         let aircraft = aircraftForNose(nose)
         let candidates = training.filter { item in
             let route = routeByTrainingID[item.id]
-            matchesManual(item, route: route, wanted: wantedManual, cmmNumber: wantedCMM) &&
+            return matchesManual(item, route: route, wanted: wantedManual, cmmNumber: wantedCMM) &&
             matchesAircraft(item, route: route, expected: aircraft) &&
             matchesNose(item, route: route, wanted: wantedNose) &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
@@ -267,7 +267,7 @@ final class MVDLocalStore: ObservableObject {
         let wantedNose = normalized(nose)
         return training.contains {
             let route = routeByTrainingID[$0.id]
-            normalizedManual(route?.manual ?? $0.manualType) == wantedManual &&
+            return normalizedManual(route?.manual ?? $0.manualType) == wantedManual &&
             matchesNose($0, route: route, wanted: wantedNose)
         }
     }
