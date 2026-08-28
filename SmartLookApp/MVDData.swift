@@ -183,7 +183,7 @@ enum MVDLocalSeatCatalog {
         // when a private seat manifest has not yet been imported.
         let aircraft = MVDLocalFleetCatalog.all.first { $0.nose.caseInsensitiveCompare(nose) == .orderedSame }
         return MVDLocationData.configuration(manufacturer: aircraft?.manufacturer ?? "Boeing", model: aircraft?.model ?? "B777-200", nose: nose)?.seats
-            .flatMap { entry in
+            .flatMap { entry -> [String] in
                 guard entry.fromRow <= entry.toRow else { return [] }
                 return (entry.fromRow...entry.toRow).flatMap { row in
                     entry.positions.sorted().map { "\(row)\($0)" }
