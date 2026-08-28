@@ -26,7 +26,11 @@ final class MVDOnnxEmbedding {
             let outputs = try session.run(withInputs: ["input": value], outputNames: ["embedding"], runOptions: nil)
             guard let output = outputs["embedding"] else { return nil }
             let data = try output.tensorData()
-            return data.withUnsafeBytes { raw in Array(raw.bindMemory(to: Float.self)) }
+            let pointer = data.bytes.assumingMemoryBound(to: Float.self)
+            return Array(UnsafeBufferPointer(
+                start: pointer,
+                count: data.length / MemoryLayout<Float>.size
+            ))
         } catch {
             lastError = error.localizedDescription
             return nil
