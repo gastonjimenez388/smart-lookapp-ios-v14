@@ -894,7 +894,9 @@ private struct ImageExtractionView: View {
         isProcessing = true
         extractionMessage = "Segmenting piece…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let extracted = MVDMobileSAM.shared.extract(visionImage, normalizedPoint: point)
+            let extracted = autoreleasepool {
+                MVDMobileSAM.shared.extract(visionImage, normalizedPoint: point)
+            }
             DispatchQueue.main.async {
                 isProcessing = false
                 if let extracted {
@@ -931,6 +933,20 @@ extension UIImage {
         format.scale = scale
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    /// Bounds the temporary segmentation image to avoid memory spikes on iPad
+    /// when the user retries several extractions in one session.
+    func downsampled(maxDimension: CGFloat) -> UIImage {
+        let longestSide = max(size.width, size.height)
+        guard longestSide > maxDimension, longestSide > 0 else { return self }
+        let factor = maxDimension / longestSide
+        let targetSize = CGSize(width: max(1, size.width * factor), height: max(1, size.height * factor))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: targetSize))
         }
     }
 }
