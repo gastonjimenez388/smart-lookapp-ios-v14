@@ -427,7 +427,7 @@ struct SearchView: View {
                     resultShown = true
                 } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled((eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && extractedImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
+                    .disabled((eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && sourceImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
                 if resultShown {
                     if results.indices.contains(resultIndex) {
                         SearchResult(
