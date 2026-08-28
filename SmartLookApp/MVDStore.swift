@@ -26,12 +26,12 @@ final class MVDLocalStore: ObservableObject {
     /// Search results must come from private TrainingData imported on the iPad.
     /// Keeping this empty prevents a demo fixture from being presented as a real match.
     @Published private(set) var training: [MVDTrainingPayload] = []
+    @Published private(set) var isPreparing = false
     private var routeByTrainingID: [String: MVDTrainingRoute] = [:]
 
-    @Published private(set) var audit: [MVDAuditItem] = [
-        MVDAuditItem(id: "DEMO-33-42-001", ucid: "33-42-001", title: "Sanitized light assembly", isDone: false, boeingLink: "https://example.com/sanitized-boeing-link", manualRef: "AMM 33-42", imageFiles: [], originClient: "DEMO"),
-        MVDAuditItem(id: "DEMO-22-31-002", ucid: "22-31-002", title: "Sanitized valve reference", isDone: true, boeingLink: "https://example.com/sanitized-boeing-link", manualRef: "AMM 22-31", imageFiles: [], originClient: "DEMO")
-    ]
+    /// Audit is populated only from imported private training records. There
+    /// is intentionally no demo fallback because it could look like real data.
+    @Published private(set) var audit: [MVDAuditItem] = []
 
     @Published private(set) var lastSearchEmbedding: [Double] = []
     @Published private(set) var searchFeedback: [String: Bool] = [:]
@@ -39,14 +39,42 @@ final class MVDLocalStore: ObservableObject {
     init() {}
 
     /// Prepares private resources after the login shell is already visible.
+    /// Archive extraction, JSON decoding and embedding hydration run off the
+    /// main thread so Search and Dashboard remain immediately interactive.
     func preparePrivateTraining() {
-        MVDPrivateArchiveImporter.importPendingCMMArchives()
-        loadPrivateTrainingIndex()
+        beginPrivateTrainingLoad(importArchives: true)
     }
 
-    /// Reads only files already present on the iPad. Nothing is uploaded and the
-    /// directory structure remains the Android-compatible search hierarchy.
+    /// Reloads only files already present on the iPad. Nothing is uploaded and
+    /// the directory structure remains the Android-compatible search hierarchy.
     func loadPrivateTrainingIndex() {
+        beginPrivateTrainingLoad(importArchives: false)
+    }
+
+    private func beginPrivateTrainingLoad(importArchives: Bool) {
+        guard !isPreparing else { return }
+        isPreparing = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            if importArchives {
+                MVDPrivateArchiveImporter.importPendingCMMArchives()
+            }
+            let snapshot = self.buildPrivateTrainingIndex()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let importedIDs = Set(snapshot.training.map(\.id))
+                self.training.removeAll { importedIDs.contains($0.id) }
+                self.training.append(contentsOf: snapshot.training)
+                self.routeByTrainingID = snapshot.routes
+                self.audit = self.makeAuditItems(from: snapshot.training, routes: snapshot.routes)
+                self.isPreparing = false
+            }
+        }
+    }
+
+    /// Reads only files already present on the iPad. This method is called on a
+    /// background queue; only the resulting snapshot is published on main.
+    private func buildPrivateTrainingIndex() -> (training: [MVDTrainingPayload], routes: [String: MVDTrainingRoute]) {
         var imported: [MVDTrainingPayload] = []
         var importedRoutes: [String: MVDTrainingRoute] = [:]
         func appendImported(_ original: MVDTrainingPayload, route: MVDTrainingRoute) {
@@ -85,14 +113,21 @@ final class MVDLocalStore: ObservableObject {
             for case let url as URL in enumerator where url.pathExtension.lowercased() == "json" {
                 guard let data = try? Data(contentsOf: url) else { continue }
                 let route = inferredRoute(for: url)
-                if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
+                // Prefer the Android-compatible adapter for object records. It
+                // also understands legacy aliases such as maintMessage, which
+                // otherwise decode successfully but leave matMessage empty.
+                if let records = try? JSONDecoder().decode([MVDAndroidTrainingRecord].self, from: data) {
+                    for record in records {
+                        appendImported(hydrateImages(in: record.asPayload(manualType: route.manual, route: route), jsonURL: url), route: route)
+                    }
+                } else if let values = try? JSONDecoder().decode([MVDTrainingPayload].self, from: data) {
                     for value in values {
                         appendImported(hydrateImages(in: apply(route: route, to: value), jsonURL: url), route: route)
                     }
-                } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
-                    appendImported(hydrateImages(in: apply(route: route, to: value), jsonURL: url), route: route)
                 } else if let value = try? JSONDecoder().decode(MVDAndroidTrainingRecord.self, from: data) {
                     appendImported(hydrateImages(in: value.asPayload(manualType: route.manual, route: route), jsonURL: url), route: route)
+                } else if let value = try? JSONDecoder().decode(MVDTrainingPayload.self, from: data) {
+                    appendImported(hydrateImages(in: apply(route: route, to: value), jsonURL: url), route: route)
                 } else if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     // MaintMessage and some CMM libraries are dictionaries
                     // keyed by the message/document number rather than one
@@ -110,10 +145,36 @@ final class MVDLocalStore: ObservableObject {
                 }
             }
         }
-        let importedIDs = Set(imported.map(\.id))
-        training.removeAll { importedIDs.contains($0.id) }
-        training.append(contentsOf: imported)
-        routeByTrainingID = importedRoutes
+        return (imported, importedRoutes)
+    }
+
+    private func makeAuditItems(from records: [MVDTrainingPayload], routes: [String: MVDTrainingRoute]) -> [MVDAuditItem] {
+        let allowedManuals = Set(["AMM", "AIPC", "WDM", "CMM"])
+        return records.compactMap { record in
+            let route = routes[record.id]
+            let manual = normalizedManual(route?.manual ?? inferredManual(for: record))
+            guard allowedManuals.contains(manual) else { return nil }
+            let ata = [record.ataChapter, record.subAta]
+                .filter { !$0.isEmpty && $0 != "N/A" }
+                .joined(separator: "-")
+            let title = record.partName.isEmpty
+                ? (record.description.isEmpty ? "Training record" : record.description)
+                : record.partName
+            let identifier = record.recordId.isEmpty ? record.id : record.recordId
+            return MVDAuditItem(
+                id: "AUDIT-\(identifier)",
+                ucid: identifier,
+                title: title,
+                isDone: false,
+                boeingLink: record.documentURL?.absoluteString ?? "",
+                manualRef: [manual, ata].filter { !$0.isEmpty }.joined(separator: " "),
+                imageFiles: record.imageFiles,
+                originClient: record.customerCode.isEmpty ? (route?.customer ?? "AA") : record.customerCode
+            )
+        }
+        .sorted { lhs, rhs in
+            lhs.manualRef.localizedStandardCompare(rhs.manualRef) == .orderedAscending
+        }
     }
 
     /// Folder metadata is authoritative when Android JSON omitted route fields.
@@ -134,15 +195,21 @@ final class MVDLocalStore: ObservableObject {
         let components = url.pathComponents.map { $0.uppercased() }
         let knownNoses = Set(MVDLocalFleetCatalog.all.map { normalized($0.nose) })
         let nose = components.first(where: { knownNoses.contains(normalized($0)) }) ?? ""
-        let manualNames = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE", "EICAS", "FAULTCODES", "MAINTMESSAGE", "MAINTENANCEMESSAGES", "AARD-200", "AARD-300"]
-        let manual = components.first(where: { manualNames.contains($0.replacingOccurrences(of: "_", with: "-")) }) ?? ""
+        let manualNames = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "CDL", "NEF", "TAC", "SRM", "IFE", "AMSAFE", "EO", "SB", "EOSB", "EICAS", "FAULTCODES", "MAINTMESSAGE", "MAINTENANCEMESSAGES", "AARD200", "AARD300"]
+        let manual = components.first(where: {
+            let compact = $0.replacingOccurrences(of: "_", with: "").replacingOccurrences(of: "-", with: "")
+            return manualNames.contains(compact)
+        }) ?? ""
         let aircraft = MVDLocalFleetCatalog.all.first { normalized($0.nose) == normalized(nose) }
         let customer = components.first(where: { $0 == "AA" }) ?? aircraft?.customer ?? "AA"
         let manufacturer = components.first(where: { $0 == "BOEING" || $0 == "AIRBUS" })?.capitalized ?? aircraft?.manufacturer ?? "Boeing"
         let modelNames = Set(MVDLocalFleetCatalog.all.map { $0.model.uppercased().replacingOccurrences(of: " ", with: "-") })
         let model = components.first(where: { modelNames.contains($0.replacingOccurrences(of: " ", with: "-").uppercased()) }) ?? aircraft?.model ?? ""
         let cmmNumber = components.first(where: { $0.range(of: #"^CMM\d{2}-\d{2}-\d{2}$"#, options: .regularExpression) != nil })?.dropFirst(3).description ?? ""
-        return MVDTrainingRoute(customer: customer, manufacturer: manufacturer, model: model, nose: nose, manual: manual, cmmNumber: cmmNumber)
+        let ataFolder = components.first(where: {
+            $0.range(of: #"^ATA\d{2}$"#, options: .regularExpression) != nil
+        }).map { "ATA\($0.suffix(2))" } ?? ""
+        return MVDTrainingRoute(customer: customer, manufacturer: manufacturer, model: model, nose: nose, manual: manual, cmmNumber: cmmNumber, ataFolder: ataFolder)
     }
 
     /// Android compares each JSON record with the real images in its
@@ -223,7 +290,12 @@ final class MVDLocalStore: ObservableObject {
         }
         if !m.isEmpty {
             guard m.count >= 2 else { return [] }
-            return scoped.filter { normalized($0.matMessage) == m || normalized($0.description) == m }
+            let wantedATA = ataFolder(for: m)
+            return scoped.filter { item in
+                let route = routeByTrainingID[item.id]
+                guard routeMatchesATA(route, wanted: wantedATA) else { return false }
+                return normalized(item.matMessage) == m || normalized(item.description) == m
+            }
         }
         return []
     }
@@ -272,6 +344,32 @@ final class MVDLocalStore: ObservableObject {
             let route = routeByTrainingID[$0.id]
             return normalizedManual(route?.manual ?? $0.manualType) == wantedManual &&
             matchesNose($0, route: route, wanted: wantedNose)
+        }
+    }
+
+    /// Reports whether the requested Android-compatible search folder exists.
+    /// MaintMessage is special: its first two code digits select ATAxx before
+    /// the single JSON index in that folder is searched.
+    func hasTrainingForSearch(eicas: String, fim: String, maint: String, manual: String, nose: String, cmmNumber: String = "") -> Bool {
+        let e = normalized(eicas)
+        let f = normalized(fim)
+        let m = normalized(maint)
+        let wantedManual: String
+        if !e.isEmpty { wantedManual = "EICAS" }
+        else if !f.isEmpty { wantedManual = "FIM" }
+        else if !m.isEmpty { wantedManual = "MAINT" }
+        else { wantedManual = normalizedManual(manual) }
+        let expected = aircraftForNose(nose)
+        let wantedNose = normalized(nose)
+        let wantedCMM = normalized(cmmNumber)
+        let wantedATA = m.isEmpty ? nil : ataFolder(for: m)
+        return training.contains { item in
+            let route = routeByTrainingID[item.id]
+            return matchesManual(item, route: route, wanted: wantedManual, cmmNumber: wantedCMM) &&
+                matchesAircraft(item, route: route, expected: expected) &&
+                matchesNose(item, route: route, wanted: wantedNose) &&
+                routeMatchesATA(route, wanted: wantedATA) &&
+                (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
     }
 
@@ -358,7 +456,7 @@ final class MVDLocalStore: ObservableObject {
     /// Some Android exports retain a stale manualType in JSON while the
     /// imageFiles still contain the authoritative TrainingData route.
     private func inferredManual(for item: MVDTrainingPayload) -> String {
-        let names = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE", "EICAS", "FAULTCODES", "MAINTMESSAGE", "MAINTENANCEMESSAGES", "AARD-200", "AARD-300"]
+        let names = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "CDL", "NEF", "TAC", "SRM", "IFE", "AMSAFE", "EO", "SB", "EOSB", "EICAS", "FAULTCODES", "MAINTMESSAGE", "MAINTENANCEMESSAGES", "AARD-200", "AARD-300"]
         for raw in item.imageFiles {
             let components = raw.replacingOccurrences(of: "\\", with: "/")
                 .split(separator: "/").map(String.init)
@@ -387,10 +485,23 @@ final class MVDLocalStore: ObservableObject {
         case "MAINTENANCEMESSAGES", "MAINTMESSAGE", "MAINTMSG", "MAINTENANCE": return "MAINT"
         case "FAULTCODES", "FAULTCODE": return "FIM"
         case "EICAS": return "EICAS"
+        case "EO", "SB", "EOSB": return "EOSB"
         case "AADR200", "AARD200": return "AARD200"
         case "AADR300", "AARD300": return "AARD300"
         default: return compact
         }
+    }
+
+    private func ataFolder(for normalizedMaintCode: String) -> String? {
+        guard normalizedMaintCode.count >= 2 else { return nil }
+        let prefix = String(normalizedMaintCode.prefix(2))
+        guard prefix.allSatisfy({ $0.isNumber }) else { return nil }
+        return "ATA\(prefix)"
+    }
+
+    private func routeMatchesATA(_ route: MVDTrainingRoute?, wanted: String?) -> Bool {
+        guard let wanted, !wanted.isEmpty else { return true }
+        return route?.ataFolder.caseInsensitiveCompare(wanted) == .orderedSame
     }
 
     func registerSearchFeedback(for payload: MVDTrainingPayload, positive: Bool) {
@@ -490,6 +601,10 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let item: String?
     let faultCode: String?
     let matMessage: String?
+    let maintMessage: String?
+    let maintenanceMessage: String?
+    let maintMsg: String?
+    let messageCode: String?
     let eicasMessage: String?
     let eicasLevel: String?
     let pinpointLink: String?
@@ -502,6 +617,11 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let isGpm: Bool?
     let isEo: Bool?
     let checkLink: String?
+    let riiLink: String?
+    let lmpLink: String?
+    let etopsLink: String?
+    let eoLink: String?
+    let aadrLink: String?
     let description: String?
     let imageFiles: [String]?
     let imageEmbeddings: [[Float]]?
@@ -526,7 +646,7 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.subAta = subAta ?? ""
         result.partName = partName ?? labeledName ?? ""
         result.faultCode = faultCode ?? ""
-        result.matMessage = matMessage ?? ""
+        result.matMessage = matMessage ?? maintMessage ?? maintenanceMessage ?? maintMsg ?? messageCode ?? ""
         result.eicasMessage = eicasMessage ?? ""
         result.eicasLevel = eicasLevel ?? level ?? ""
         result.pinpointLink = pinpointLink ?? boeingDocLink ?? ""
@@ -539,6 +659,11 @@ private struct MVDAndroidTrainingRecord: Decodable {
         result.isGpm = isGpm ?? false
         result.isEo = isEo ?? false
         result.checkLink = checkLink ?? ""
+        result.riiLink = riiLink ?? ""
+        result.lmpLink = lmpLink ?? ""
+        result.etopsLink = etopsLink ?? ""
+        result.eoLink = eoLink ?? ""
+        result.aadrLink = aadrLink ?? ""
         result.description = description ?? reference ?? task ?? fimTask ?? ""
         if result.ataChapter == "N/A", let ata { result.ataChapter = ata }
         if result.faultCode.isEmpty, let reference, reference.range(of: #"\d{2}\s+\d{3}\s+\d{2}"#, options: .regularExpression) != nil { result.faultCode = reference }
@@ -555,6 +680,7 @@ private struct MVDTrainingRoute {
     let nose: String
     let manual: String
     let cmmNumber: String
+    let ataFolder: String
 }
 
 /// Small offline vector fingerprint used until a Core ML embedding model is added.
@@ -586,4 +712,3 @@ private enum MVDLocalEmbedding {
         return dot / (left * right)
     }
 }
-

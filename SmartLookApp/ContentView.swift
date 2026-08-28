@@ -333,14 +333,24 @@ struct SearchView: View {
     @State private var showAppLibrary = false
     @State private var showExtractor = false
     @State private var imageStatus = "No image selected"
-    private var manuals: [String] {
-        var values = ["AMM", "AIPC", "WDM", "FIM", "CMM", "MEL", "SRM", "IFE"]
-        if session.aircraft?.model.contains("777-300") == true {
-            values.append("AARD-300")
-        } else {
-            values.append("AARD-200")
-        }
-        return values
+    private var primaryManuals: [String] {
+        let aard = session.aircraft?.model.contains("777-300") == true ? "AARD-300" : "AARD-200"
+        return ["AMM", "AIPC", "WDM", "FIM", "SRM", aard, "EO / SB"]
+    }
+
+    private let componentManuals = ["CMM", "IFE", "AMSAFE"]
+    private let groupedSafetyManuals = ["MEL", "CDL", "NEF", "TAC"]
+
+    private var primaryManualSelection: String {
+        primaryManuals.contains(manual) ? manual : primaryManuals[0]
+    }
+
+    private var safetyManualSelection: String {
+        groupedSafetyManuals.contains(manual) ? manual : groupedSafetyManuals[0]
+    }
+
+    private var componentManualSelection: String {
+        componentManuals.contains(manual) ? manual : componentManuals[0]
     }
 
     var body: some View {
@@ -353,6 +363,14 @@ struct SearchView: View {
                     Spacer()
                     Button("RELOAD") { store.loadPrivateTrainingIndex() }
                         .font(.caption.weight(.bold)).buttonStyle(.bordered)
+                }
+                if store.isPreparing {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("LOADING PRIVATE TRAINING…")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Text("IMAGE SEARCH / EXTRACTION").sectionTitle()
                 Group {
@@ -396,11 +414,64 @@ struct SearchView: View {
                     }
                 }
                 Text(imageStatus).font(.caption).foregroundStyle(.green)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 8)], spacing: 8) {
-                    ForEach(manuals, id: \.self) { item in
-                        Button(item) { manual = item }
-                            .buttonStyle(.borderedProminent)
-                            .tint(manual == item ? .blue : .gray)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(primaryManuals, id: \.self) { item in
+                                Button {
+                                    manual = item
+                                } label: {
+                                    if primaryManualSelection == item {
+                                        Label(item, systemImage: "checkmark")
+                                    } else {
+                                        Text(item)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(primaryManualSelection, systemImage: "chevron.down")
+                                .font(.caption.weight(.bold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(primaryManuals.contains(manual) ? .blue : .gray)
+
+                        Menu {
+                            ForEach(componentManuals, id: \.self) { item in
+                                Button {
+                                    manual = item
+                                } label: {
+                                    if componentManualSelection == item {
+                                        Label(item, systemImage: "checkmark")
+                                    } else {
+                                        Text(item)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(componentManualSelection, systemImage: "chevron.down")
+                                .font(.caption.weight(.bold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(componentManuals.contains(manual) ? .blue : .gray)
+
+                        Menu {
+                            ForEach(groupedSafetyManuals, id: \.self) { item in
+                                Button {
+                                    manual = item
+                                } label: {
+                                    if safetyManualSelection == item {
+                                        Label(item, systemImage: "checkmark")
+                                    } else {
+                                        Text(item)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(safetyManualSelection, systemImage: "chevron.down")
+                                .font(.caption.weight(.bold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(groupedSafetyManuals.contains(manual) ? .blue : .gray)
                     }
                 }
                 cmmSelector
@@ -421,6 +492,16 @@ struct SearchView: View {
                 .textFieldStyle(.roundedBorder)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
+                HStack {
+                    Spacer()
+                    Button {
+                        clearSearch()
+                    } label: {
+                        Label("CLEAR SEARCH", systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.orange)
+                }
                 Button {
                     let hasTextQuery = !eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     if !hasTextQuery, let context = sourceImage {
@@ -432,12 +513,12 @@ struct SearchView: View {
                     searchStatus = results.isEmpty
                         ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                             ? "NOT FOUND IN \(manual)"
-                            : (store.hasTraining(for: manual, nose: session.nose) ? "NO RESULTS FOUND" : "FOLDER NOT FOUND"))
+                            : (store.hasTrainingForSearch(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM) ? "NO RESULTS FOUND" : "FOLDER NOT FOUND"))
                         : "MATCH FOUND"
                     resultShown = true
                 } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled((eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && sourceImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
+                    .disabled(store.isPreparing || (eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && sourceImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
                 if resultShown {
                     if results.indices.contains(resultIndex) {
                         SearchResult(
@@ -502,6 +583,23 @@ struct SearchView: View {
                 } onCancel: { showExtractor = false }
             }
         }
+    }
+
+    private func clearSearch() {
+        eicas = ""
+        fim = ""
+        maint = ""
+        manual = "AMM"
+        selectedSeat = ""
+        selectedCMM = ""
+        selectedPhotos = []
+        sourceImage = nil
+        extractedImage = nil
+        resultShown = false
+        results = []
+        resultIndex = 0
+        searchStatus = ""
+        imageStatus = "No image selected"
     }
 
     @ViewBuilder
@@ -1249,12 +1347,25 @@ struct AuditView: View {
     var body: some View {
         List {
             Section {
-                HStack { Text("AUDIT CHECKLIST").font(.headline.weight(.black)); Spacer(); Picker("Client", selection: $client) { Text("AA").tag("AA"); Text("DEMO").tag("DEMO") }.labelsHidden() }
+                HStack { Text("AUDIT CHECKLIST").font(.headline.weight(.black)); Spacer(); Picker("Client", selection: $client) { Text("AA").tag("AA") }.labelsHidden() }
             }
             Section("INDEX • PART NAME • DONE") {
-                ForEach(store.audit) { item in
-                    Button { store.toggleAudit(id: item.id) } label: {
-                        HStack { Text(item.ucid).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(item.title).font(.subheadline); Spacer(); Image(systemName: item.isDone ? "checkmark.square.fill" : "square").foregroundStyle(item.isDone ? .green : .secondary) }
+                if store.isPreparing {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("LOADING AUDIT FROM PRIVATE TRAINING…")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if store.audit.isEmpty {
+                    Text("No AMM, AIPC, WDM or CMM training records found on this iPad.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.audit.filter { $0.originClient.uppercased() == client }) { item in
+                        Button { store.toggleAudit(id: item.id) } label: {
+                            HStack { Text(item.ucid).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(item.title).font(.subheadline); Spacer(); Image(systemName: item.isDone ? "checkmark.square.fill" : "square").foregroundStyle(item.isDone ? .green : .secondary) }
+                        }
                     }
                 }
             }
@@ -1285,4 +1396,3 @@ private enum MVDTheme {
 }
 
 #Preview { ContentView() }
-
