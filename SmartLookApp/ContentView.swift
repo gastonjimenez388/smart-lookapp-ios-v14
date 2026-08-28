@@ -795,11 +795,13 @@ private struct ImageExtractionView: View {
                     guard !isProcessing else { return }
                     let imageRect = displayedImageRect(in: proxy.size)
                     guard imageRect.contains(value.location) else { return }
-                    selectedPoint = CGPoint(
+                    let point = CGPoint(
                         x: min(max((value.location.x - imageRect.minX) / imageRect.width, 0), 1),
                         y: min(max((value.location.y - imageRect.minY) / imageRect.height, 0), 1)
                     )
-                    extractionMessage = "Piece selected. Tap EXTRACT SILHOUETTE"
+                    selectedPoint = point
+                    extractionMessage = "Segmenting the tapped piece…"
+                    segment(at: point)
                 })
             }
             .navigationTitle("EXTRACT SILHOUETTE")
@@ -807,26 +809,31 @@ private struct ImageExtractionView: View {
                 VStack(spacing: 8) {
                     Text(extractionMessage).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
                     Button {
-                        isProcessing = true
-                        extractionMessage = "Segmenting piece…"
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            let extracted = MVDMobileSAM.shared.extract(visionImage, normalizedPoint: selectedPoint)
-                            DispatchQueue.main.async {
-                                isProcessing = false
-                                if let extracted {
-                                    extractionMessage = "Silhouette extracted on black background"
-                                    onAccept(extracted)
-                                } else {
-                                    extractionMessage = "Could not segment that point; tap the piece and retry"
-                                }
-                            }
-                        }
-                    } label: { Label("EXTRACT SILHOUETTE", systemImage: "wand.and.stars") }
+                        if let selectedPoint { segment(at: selectedPoint) }
+                    } label: { Label("RETRY EXTRACTION", systemImage: "arrow.clockwise") }
                     .buttonStyle(.borderedProminent).disabled(isProcessing || selectedPoint == nil)
                 }.padding().background(.black.opacity(0.82))
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+            }
+        }
+    }
+
+    private func segment(at point: CGPoint) {
+        guard !isProcessing else { return }
+        isProcessing = true
+        extractionMessage = "Segmenting piece…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let extracted = MVDMobileSAM.shared.extract(visionImage, normalizedPoint: point)
+            DispatchQueue.main.async {
+                isProcessing = false
+                if let extracted {
+                    extractionMessage = "Silhouette extracted on black background"
+                    onAccept(extracted)
+                } else {
+                    extractionMessage = "Could not segment that point; tap the piece and retry"
+                }
             }
         }
     }
