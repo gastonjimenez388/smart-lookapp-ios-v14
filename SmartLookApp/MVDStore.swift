@@ -41,12 +41,24 @@ final class MVDLocalStore: ObservableObject {
     /// directory structure remains the Android-compatible search hierarchy.
     func loadPrivateTrainingIndex() {
         var imported: [MVDTrainingPayload] = []
-        let roots = [
-            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("TrainingData", isDirectory: true),
-            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("TrainingData", isDirectory: true)
+        let fileManager = FileManager.default
+        let baseRoots = [
+            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
         ]
+        // Apple Devices exposes the app sandbox Documents directory. Resolve
+        // TrainingData case-insensitively because Windows copies can alter case.
+        var roots: [URL] = []
+        for base in baseRoots {
+            if let dirs = fileManager.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey]) {
+                for case let url as URL in dirs where url.lastPathComponent.caseInsensitiveCompare("TrainingData") == .orderedSame {
+                    roots.append(url)
+                }
+            }
+        }
+        if roots.isEmpty {
+            roots = baseRoots.map { $0.appendingPathComponent("TrainingData", isDirectory: true) }
+        }
         for root in roots {
             guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { continue }
             for case let url as URL in enumerator where url.pathExtension.lowercased() == "json" {
