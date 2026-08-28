@@ -895,36 +895,88 @@ private struct ImageExtractionView: View {
     @State private var selectedPoint: CGPoint?
     @State private var isProcessing = false
     @State private var extractionMessage = "Tap the piece you want to extract"
+    @State private var zoomScale: CGFloat = 1
+    @State private var panOffset: CGSize = .zero
+    @State private var panStart: CGSize = .zero
+    @State private var scaleStart: CGFloat = 1
 
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
                 ZStack {
                     Color.black
-                    Image(uiImage: visionImage).resizable().scaledToFit()
+                    Image(uiImage: visionImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(zoomScale)
+                        .offset(panOffset)
                     if let selectedPoint {
-                        Circle().fill(.cyan).frame(width: 22, height: 22)
+                        let baseRect = displayedImageRect(in: proxy.size)
+                        let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                        let imagePoint = CGPoint(
+                            x: baseRect.minX + selectedPoint.x * baseRect.width,
+                            y: baseRect.minY + selectedPoint.y * baseRect.height
+                        )
+                        let targetPoint = CGPoint(
+                            x: center.x + (imagePoint.x - center.x) * zoomScale + panOffset.width,
+                            y: center.y + (imagePoint.y - center.y) * zoomScale + panOffset.height
+                        )
+                        Circle().fill(.cyan).frame(width: 16, height: 16)
                             .overlay(Circle().stroke(.white, lineWidth: 2))
-                            .position(
-                                x: displayedImageRect(in: proxy.size).minX + selectedPoint.x * displayedImageRect(in: proxy.size).width,
-                                y: displayedImageRect(in: proxy.size).minY + selectedPoint.y * displayedImageRect(in: proxy.size).height
-                            )
+                            .position(targetPoint)
                     }
                     if isProcessing { ProgressView().tint(.white).scaleEffect(1.5) }
                 }
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onEnded { value in
-                    guard !isProcessing else { return }
-                    let imageRect = displayedImageRect(in: proxy.size)
-                    guard imageRect.contains(value.location) else { return }
-                    let point = CGPoint(
-                        x: min(max((value.location.x - imageRect.minX) / imageRect.width, 0), 1),
-                        y: min(max((value.location.y - imageRect.minY) / imageRect.height, 0), 1)
-                    )
-                    selectedPoint = point
-                    extractionMessage = "Segmenting the tapped piece…"
-                    segment(at: point)
-                })
+                // Keep taps independent from panning. This avoids DragGesture's
+                // transformed coordinates selecting a different object after a
+                // small finger movement, while still matching Android's zoom/pan
+                // coordinate inversion.
+                .gesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            guard zoomScale > 1, !isProcessing else { return }
+                            panOffset = clampedPan(
+                                CGSize(
+                                    width: panStart.width + value.translation.width,
+                                    height: panStart.height + value.translation.height
+                                ),
+                                in: proxy.size
+                            )
+                        }
+                        .onEnded { _ in
+                            panStart = panOffset
+                        }
+                )
+                .simultaneousGesture(
+                    SpatialTapGesture().onEnded { value in
+                        guard !isProcessing,
+                              let point = normalizedPoint(at: value.location, in: proxy.size) else { return }
+                        selectedPoint = point
+                        extractionMessage = "Segmenting the tapped piece…"
+                        segment(at: point)
+                    }
+                )
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            guard !isProcessing else { return }
+                            zoomScale = min(max(scaleStart * value, 1), 6)
+                            panOffset = clampedPan(panOffset, in: proxy.size)
+                        }
+                        .onEnded { _ in
+                            scaleStart = zoomScale
+                            if zoomScale <= 1 {
+                                zoomScale = 1
+                                scaleStart = 1
+                                panOffset = .zero
+                                panStart = .zero
+                            } else {
+                                panStart = panOffset
+                            }
+                        }
+                )
             }
             .navigationTitle("EXTRACT SILHOUETTE")
             .safeAreaInset(edge: .bottom) {
@@ -960,6 +1012,30 @@ private struct ImageExtractionView: View {
                 }
             }
         }
+    }
+
+    private func normalizedPoint(at location: CGPoint, in containerSize: CGSize) -> CGPoint? {
+        let imageRect = displayedImageRect(in: containerSize)
+        let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
+        let untransformed = CGPoint(
+            x: center.x + (location.x - center.x - panOffset.width) / zoomScale,
+            y: center.y + (location.y - center.y - panOffset.height) / zoomScale
+        )
+        guard imageRect.contains(untransformed), imageRect.width > 0, imageRect.height > 0 else { return nil }
+        return CGPoint(
+            x: min(max((untransformed.x - imageRect.minX) / imageRect.width, 0), 1),
+            y: min(max((untransformed.y - imageRect.minY) / imageRect.height, 0), 1)
+        )
+    }
+
+    private func clampedPan(_ proposed: CGSize, in containerSize: CGSize) -> CGSize {
+        let imageRect = displayedImageRect(in: containerSize)
+        let maxX = max(0, (imageRect.width * zoomScale - imageRect.width) / 2)
+        let maxY = max(0, (imageRect.height * zoomScale - imageRect.height) / 2)
+        return CGSize(
+            width: min(max(proposed.width, -maxX), maxX),
+            height: min(max(proposed.height, -maxY), maxY)
+        )
     }
 
     private func displayedImageRect(in size: CGSize) -> CGRect {
