@@ -179,7 +179,17 @@ enum MVDLocalSeatCatalog {
            let manifest = try? JSONDecoder().decode(MVDPrivateSeatManifest.self, from: data) {
             return manifest.seats.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
-        return []
+        // Android v12.2 cabin configuration is the authoritative fallback
+        // when a private seat manifest has not yet been imported.
+        let aircraft = MVDLocalFleetCatalog.all.first { $0.nose.caseInsensitiveCompare(nose) == .orderedSame }
+        return MVDLocationData.configuration(manufacturer: aircraft?.manufacturer ?? "Boeing", model: aircraft?.model ?? "B777-200", nose: nose)?.seats
+            .flatMap { entry in
+                guard entry.fromRow <= entry.toRow else { return [] }
+                return (entry.fromRow...entry.toRow).flatMap { row in
+                    entry.positions.sorted().map { "\(row)\($0)" }
+                }
+            }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending } ?? []
     }
 }
 
@@ -305,7 +315,8 @@ struct MVDAircraftCabinConfiguration: Codable, Identifiable {
     let flightDeckStations: Int
 }
 
-/// Configuration authority: aircraft identity comes from the fleet, then the cabin type is resolved.
+/// Configuration authority: aircraft identity comes from the fleet, then the
+/// Android v12.2 cabin seat map resolves the CMM number.
 enum MVDAircraftConfiguration {
     static let demo7AD = MVDAircraftCabinConfiguration(
         aircraftModel: "B777-200",
@@ -314,7 +325,7 @@ enum MVDAircraftConfiguration {
         configurationName: "Local MVD configuration pending verified import",
         noseIDs: ["7AD"],
         firstClassSeats: 0,
-        businessClassSeats: 0,
+        businessClassSeats: 10,
         flightAttendantStations: 8,
         flightDeckStations: 2
     )
@@ -411,13 +422,34 @@ struct MVDLocationConfiguration: Codable, Identifiable {
     let attendantStations: [String]
 }
 
-/// Resolver boundary for private local configuration files. No positions are invented here.
+/// Resolver port of Android SeatData.kt. Private manifests can override it,
+/// but the known B777 maps remain available offline on the iPad.
 enum MVDLocationData {
     static func configuration(manufacturer: String, model: String, nose: String) -> MVDLocationConfiguration? {
-        guard manufacturer.caseInsensitiveCompare("Boeing") == .orderedSame,
-              model.replacingOccurrences(of: " ", with: "-").caseInsensitiveCompare("B777-200") == .orderedSame,
-              nose.uppercased() == "7AD" else { return nil }
-        return MVDLocationConfiguration(manufacturer: "Boeing", aircraftModel: "B777-200", nose: "7AD", seats: [], attendantStations: ["L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4"])
+        guard manufacturer.caseInsensitiveCompare("Boeing") == .orderedSame else { return nil }
+        let normalizedModel = model.replacingOccurrences(of: " ", with: "-").uppercased()
+        if normalizedModel == "B777-200" {
+            return MVDLocationConfiguration(
+                manufacturer: "Boeing", aircraftModel: "B777-200", nose: nose,
+                seats: [
+                    MVDSeatMapEntry(fromRow: 1, toRow: 10, positions: Set(Array("ADHL").map(String.init)), cabinClass: "BUSINESS", cmmNumber: "25-25-71"),
+                    MVDSeatMapEntry(fromRow: 13, toRow: 15, positions: Set(Array("ACDEGHJL").map(String.init)), cabinClass: "PREMIUM ECONOMY", cmmNumber: "25-20-82"),
+                    MVDSeatMapEntry(fromRow: 17, toRow: 40, positions: Set(Array("ABCDEFGHJKL").map(String.init)), cabinClass: "MAIN CABIN", cmmNumber: "25-29-63")
+                ], attendantStations: ["L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4"]
+            )
+        }
+        if normalizedModel == "B777-300" {
+            return MVDLocationConfiguration(
+                manufacturer: "Boeing", aircraftModel: "B777-300", nose: nose,
+                seats: [
+                    MVDSeatMapEntry(fromRow: 1, toRow: 2, positions: Set(Array("ADGJ").map(String.init)), cabinClass: "FIRST CLASS", cmmNumber: "25-25-20"),
+                    MVDSeatMapEntry(fromRow: 3, toRow: 15, positions: Set(Array("ADGJ").map(String.init)), cabinClass: "BUSINESS", cmmNumber: "25-02-48"),
+                    MVDSeatMapEntry(fromRow: 16, toRow: 19, positions: Set(Array("ACDEGHJL").map(String.init)), cabinClass: "PREMIUM ECONOMY", cmmNumber: "25-20-82"),
+                    MVDSeatMapEntry(fromRow: 20, toRow: 44, positions: Set(Array("ACDEGHJL").map(String.init)), cabinClass: "MAIN CABIN", cmmNumber: "25-29-33")
+                ], attendantStations: ["L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4"]
+            )
+        }
+        return nil
     }
 
     static func resolveCMM(for selection: MVDCMMLocationSelection, configuration: MVDLocationConfiguration) -> String? {
