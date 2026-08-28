@@ -88,8 +88,8 @@ struct MVDFleetAircraft: Codable, Identifiable, Hashable {
 }
 
 enum MVDLocalFleetCatalog {
-    // On iPad the Android absolute path becomes the app's local Documents
-    // container; keep the relative TrainingData hierarchy unchanged.
+    // The server's authoritative hierarchy is customer-first. On iPad this
+    // is relative to Documents/TrainingData.
     private static let root = "TrainingData"
 
     private static let b777200AA = "7AA 7AB 7AC 7AD 7AE 7AF 7AG 7AH 7AJ 7AK 7AL 7AM 7AN 7AP 7AR 7AS 7AT 7AU 7AV 7AW 7AX 7AY 7BA 7BB 7BC 7BD 7BE 7BF 7BG 7BH 7BJ 7BK 7BL 7BM 7BN 7BP 7BR 7BS 7BT 7BU 7BV 7BW 7BX 7BY 7CA 7CB 7CC".split(separator: " ").map(String.init)
@@ -99,8 +99,8 @@ enum MVDLocalFleetCatalog {
 
     private static func aircraft(_ noses: [String], model: String, customer: String, manufacturer: String = "Boeing", training: String) -> [MVDFleetAircraft] {
         noses.map { MVDFleetAircraft(nose: $0, model: model, customer: customer, manufacturer: manufacturer,
-                                     folderPath: "\(root)/\(manufacturer)/\(training)/\(customer)",
-                                     trainingPath: "\(root)/\(manufacturer)/\(training)/\(customer)") }
+                                     folderPath: "\(root)/\(customer)/\(manufacturer)/\(training)",
+                                     trainingPath: "\(root)/\(customer)/\(manufacturer)/\(training)") }
     }
 
     private static func b737823() -> [String] {
