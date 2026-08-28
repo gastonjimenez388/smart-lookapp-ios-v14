@@ -36,10 +36,7 @@ final class MVDLocalStore: ObservableObject {
     @Published private(set) var lastSearchEmbedding: [Double] = []
     @Published private(set) var searchFeedback: [String: Bool] = [:]
 
-    init() {
-        MVDPrivateArchiveImporter.importPendingCMMArchives()
-        loadPrivateTrainingIndex()
-    }
+    init() {}
 
     /// Reads only files already present on the iPad. Nothing is uploaded and the
     /// directory structure remains the Android-compatible search hierarchy.
