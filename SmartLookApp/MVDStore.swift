@@ -264,9 +264,9 @@ final class MVDLocalStore: ObservableObject {
         let itemModel = normalized(item.model)
         let itemManufacturer = normalized(item.manufacturer)
         let itemCustomer = normalized(item.customerCode)
-        return (itemModel.isEmpty || itemModel == "NA" || itemModel == normalized(expected.model)) &&
-            (itemManufacturer.isEmpty || itemManufacturer == "NA" || itemManufacturer == normalized(expected.manufacturer)) &&
-            (itemCustomer.isEmpty || itemCustomer == "NA" || itemCustomer == normalized(expected.customer))
+        return itemModel == normalized(expected.model) &&
+            itemManufacturer == normalized(expected.manufacturer) &&
+            itemCustomer == normalized(expected.customer)
     }
 
     /// Some Android exports retain a stale manualType in JSON while the
