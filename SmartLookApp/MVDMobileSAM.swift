@@ -19,7 +19,7 @@ final class MVDMobileSAM {
     private init() {
         do {
             let env = try ORTEnv(loggingLevel: .warning)
-            let options = ORTSessionOptions()
+            let options = try ORTSessionOptions()
             environment = env
             encoder = try ORTSession(
                 env: env,
