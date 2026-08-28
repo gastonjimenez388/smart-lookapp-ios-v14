@@ -22,12 +22,26 @@ struct MVDSession {
 }
 
 private struct MVDLogo: View {
+    private var logoImage: UIImage? {
+        guard let url = Bundle.main.url(forResource: "SmartLookAppLogo", withExtension: "png") else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+
     var body: some View {
-        Image("SmartLookAppLogo")
-            .resizable()
-            .scaledToFit()
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.18)))
+        Group {
+            if let logoImage {
+                Image(uiImage: logoImage)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "airplane.circle.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(.blue)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.18)))
     }
 }
 
