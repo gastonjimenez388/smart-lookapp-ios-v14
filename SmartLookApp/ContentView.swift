@@ -191,8 +191,7 @@ struct MainShell: View {
             // Keep the login transition responsive. Private resources are loaded
             // immediately after the shell is visible, without blocking login.
             await Task.yield()
-            MVDPrivateArchiveImporter.importPendingCMMArchives()
-            store.loadPrivateTrainingIndex()
+            store.preparePrivateTraining()
         }
     }
 }
