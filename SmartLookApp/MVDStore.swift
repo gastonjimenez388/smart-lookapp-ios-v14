@@ -38,6 +38,12 @@ final class MVDLocalStore: ObservableObject {
 
     init() {}
 
+    /// Prepares private resources after the login shell is already visible.
+    func preparePrivateTraining() {
+        MVDPrivateArchiveImporter.importPendingCMMArchives()
+        loadPrivateTrainingIndex()
+    }
+
     /// Reads only files already present on the iPad. Nothing is uploaded and the
     /// directory structure remains the Android-compatible search hierarchy.
     func loadPrivateTrainingIndex() {
