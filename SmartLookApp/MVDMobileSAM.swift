@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import onnxruntime_objc
 
 /// MobileSAM promptable segmenter. This is the iOS counterpart of Android's
 /// SmartSegmentEngine: one positive tap is sent to the encoder/decoder pair,
@@ -38,53 +39,52 @@ final class MVDMobileSAM {
     func extract(_ image: UIImage, normalizedPoint: CGPoint) -> UIImage? {
         lock.lock()
         defer { lock.unlock() }
-        guard let environment, let encoder, let decoder else { return nil }
+        // Keep the environment retained for the lifetime of both sessions. The
+        // ORTValue tensors themselves do not need the environment as an argument.
+        guard environment != nil, let encoder, let decoder else { return nil }
         let source = image.normalizedForVision()
         guard let sourceCGImage = source.cgImage else { return nil }
         let prep = preprocess(source, inputSize: inputSize)
 
         do {
             let encoderInput = try makeTensor(
-                environment: environment,
                 values: prep.channelValues,
                 shape: [1, 3, inputSize, inputSize]
             )
+            let encoderOutputNames = try encoder.outputNames()
             let encoderOutputs = try encoder.run(
                 withInputs: ["image": encoderInput],
-                outputNames: nil,
+                outputNames: Set(encoderOutputNames),
                 runOptions: nil
             )
-            guard let embedding = encoderOutputs.values.first else { return nil }
+            guard let encoderOutputName = encoderOutputNames.first,
+                  let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
             let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
             let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
 
             let pointCoords = try makeTensor(
-                environment: environment,
                 values: [Float(modelX), Float(modelY)],
                 shape: [1, 1, 2]
             )
             let pointLabels = try makeTensor(
-                environment: environment,
                 values: [1],
                 shape: [1, 1]
             )
             let maskInput = try makeTensor(
-                environment: environment,
                 values: Array(repeating: 0, count: 256 * 256),
                 shape: [1, 1, 256, 256]
             )
             let hasMaskInput = try makeTensor(
-                environment: environment,
                 values: [0],
                 shape: [1]
             )
             let originalSize = try makeTensor(
-                environment: environment,
                 values: [Float(inputSize), Float(inputSize)],
                 shape: [2]
             )
 
+            let decoderOutputNames = try decoder.outputNames()
             let decoderOutputs = try decoder.run(
                 withInputs: [
                     "image_embeddings": embedding,
@@ -94,15 +94,30 @@ final class MVDMobileSAM {
                     "has_mask_input": hasMaskInput,
                     "orig_im_size": originalSize
                 ],
-                outputNames: nil,
+                outputNames: Set(decoderOutputNames),
                 runOptions: nil
             )
-            guard let maskValue = decoderOutputs.values.first else { return nil }
+            guard let maskOutputName = decoderOutputNames.first,
+                  let maskValue = decoderOutputs[maskOutputName] else { return nil }
             let maskData = try maskValue.tensorData()
+            guard let maskInfo = try maskValue.tensorTypeAndShapeInfo() else { return nil }
+            let maskShape = maskInfo.shape.map { $0.intValue }
+            guard maskShape.count >= 2 else { return nil }
+            let maskHeight = maskShape[maskShape.count - 2]
+            let maskWidth = maskShape[maskShape.count - 1]
+            guard maskWidth > 0,
+                  maskHeight > 0 else { return nil }
             let maskValues = maskData.withUnsafeBytes { raw in
                 Array(raw.bindMemory(to: Float.self))
             }
-            return render(maskValues: maskValues, source: sourceCGImage, prep: prep)
+            guard maskValues.count >= maskWidth * maskHeight else { return nil }
+            return render(
+                maskValues: maskValues,
+                maskWidth: maskWidth,
+                maskHeight: maskHeight,
+                source: sourceCGImage,
+                prep: prep
+            )
         } catch {
             print("MobileSAM inference error: \(error.localizedDescription)")
             return nil
@@ -154,22 +169,27 @@ final class MVDMobileSAM {
         return Prep(channelValues: values, scale: scale, offsetX: offsetX, offsetY: offsetY)
     }
 
-    private func render(maskValues: [Float], source: CGImage, prep: Prep) -> UIImage? {
+    private func render(
+        maskValues: [Float],
+        maskWidth: Int,
+        maskHeight: Int,
+        source: CGImage,
+        prep: Prep
+    ) -> UIImage? {
         let width = source.width
         let height = source.height
         guard !maskValues.isEmpty, let sourcePixels = rgbaBitmap(source, width: width, height: height) else { return nil }
-        let maskSide = inputSize
-        guard maskValues.count >= maskSide * maskSide else { return nil }
+        guard maskValues.count >= maskWidth * maskHeight else { return nil }
 
         func maskValue(x: Int, y: Int) -> Float {
-            maskValues[y * maskSide + x]
+            maskValues[y * maskWidth + x]
         }
         func maskCoordinate(x: Int, y: Int) -> (Int, Int) {
             let modelX = CGFloat(x) * prep.scale + CGFloat(prep.offsetX)
             let modelY = CGFloat(y) * prep.scale + CGFloat(prep.offsetY)
             return (
-                min(max(Int(modelX / CGFloat(inputSize) * CGFloat(maskSide)), 0), maskSide - 1),
-                min(max(Int(modelY / CGFloat(inputSize) * CGFloat(maskSide)), 0), maskSide - 1)
+                min(max(Int(modelX / CGFloat(inputSize) * CGFloat(maskWidth)), 0), maskWidth - 1),
+                min(max(Int(modelY / CGFloat(inputSize) * CGFloat(maskHeight)), 0), maskHeight - 1)
             )
         }
 
@@ -222,12 +242,14 @@ final class MVDMobileSAM {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ), let destination = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        destination.assign(from: output, count: output.count)
+        for index in output.indices {
+            destination[index] = output[index]
+        }
         guard let result = context.makeImage() else { return nil }
         return UIImage(cgImage: result, scale: 1, orientation: .up)
     }
 
-    private func makeTensor(environment: ORTEnv, values: [Float], shape: [Int]) throws -> ORTValue {
+    private func makeTensor(values: [Float], shape: [Int]) throws -> ORTValue {
         let data = values.withUnsafeBytes { raw in
             NSMutableData(bytes: raw.baseAddress!, length: values.count * MemoryLayout<Float>.size)
         }
@@ -248,8 +270,14 @@ final class MVDMobileSAM {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ), let data = context.data else { return nil }
+        // Match UIKit's top-left image coordinates with the row order used by
+        // the Android Bitmap path. Without this transform, off-centre taps on
+        // portrait photos can be mirrored vertically before MobileSAM sees them.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pointer = data.assumingMemoryBound(to: UInt8.self)
         return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
     }
 }
+
