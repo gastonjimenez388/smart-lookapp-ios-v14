@@ -88,7 +88,9 @@ struct MVDFleetAircraft: Codable, Identifiable, Hashable {
 }
 
 enum MVDLocalFleetCatalog {
-    private static let root = "/sdcard/SMART LOOKAPP/app_resources"
+    // On iPad the Android absolute path becomes the app's local Documents
+    // container; keep the relative TrainingData hierarchy unchanged.
+    private static let root = "TrainingData"
 
     private static let b777200AA = "7AA 7AB 7AC 7AD 7AE 7AF 7AG 7AH 7AJ 7AK 7AL 7AM 7AN 7AP 7AR 7AS 7AT 7AU 7AV 7AW 7AX 7AY 7BA 7BB 7BC 7BD 7BE 7BF 7BG 7BH 7BJ 7BK 7BL 7BM 7BN 7BP 7BR 7BS 7BT 7BU 7BV 7BW 7BX 7BY 7CA 7CB 7CC".split(separator: " ").map(String.init)
     private static let b777300AA = "7LA 7LB 7LC 7LD 7LE 7LF 7LG 7LH 7LJ 7LK 7LL 7LM 7LN 7LP 7LR 7LS 7LT 7LU 7LV 7LW".split(separator: " ").map(String.init)
@@ -97,8 +99,8 @@ enum MVDLocalFleetCatalog {
 
     private static func aircraft(_ noses: [String], model: String, customer: String, manufacturer: String = "Boeing", training: String) -> [MVDFleetAircraft] {
         noses.map { MVDFleetAircraft(nose: $0, model: model, customer: customer, manufacturer: manufacturer,
-                                     folderPath: "\(root)/\(manufacturer)/\(training)",
-                                     trainingPath: "\(root)/TrainingData/\(manufacturer)/\(training)") }
+                                     folderPath: "\(root)/\(manufacturer)/\(training)/\(customer)",
+                                     trainingPath: "\(root)/\(manufacturer)/\(training)/\(customer)") }
     }
 
     private static func b737823() -> [String] {
@@ -125,8 +127,8 @@ enum MVDLocalFleetCatalog {
 
     private static func makeAll() -> [MVDFleetAircraft] {
         var result: [MVDFleetAircraft] = []
-        result += aircraft(b777200AA, model: "B777-200", customer: "AA", training: "B777-200ER")
-        result += aircraft(b777300AA, model: "B777-300", customer: "AA", training: "B777-300ER")
+        result += aircraft(b777200AA, model: "B777-200", customer: "AA", training: "B777-200")
+        result += aircraft(b777300AA, model: "B777-300", customer: "AA", training: "B777-300")
         result += aircraft(b7878AA, model: "B787-8", customer: "AA", training: "B787-8")
         result += aircraft(b7879AA, model: "B787-9", customer: "AA", training: "B787-9")
         result += aircraft(b737823(), model: "B737-823", customer: "AA", training: "B737-800")
@@ -187,6 +189,7 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var recordId: String = ""
     var aircraftNose: String = "N/A"
     var model: String = "N/A"
+    var manufacturer: String = "Boeing"
     var customerCode: String = ""
     var manualType: String = "AMM"
     var ataChapter: String = "N/A"
@@ -422,4 +425,3 @@ enum MVDLocationData {
         return configuration.seats.first { $0.contains(seat: selection.location) }?.cmmNumber
     }
 }
-
