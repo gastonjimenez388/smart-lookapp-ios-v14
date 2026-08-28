@@ -153,6 +153,12 @@ struct MainShell: View {
     @State private var selectedTab = 0
     @State private var showFleet = false
 
+    init(session: MVDSession) {
+        _session = State(initialValue: session)
+        let role = session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        _selectedTab = State(initialValue: ["MECH", "MOC"].contains(role) ? 1 : 0)
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -180,6 +186,13 @@ struct MainShell: View {
                 }
                 .presentationDetents([.medium, .large])
             }
+        }
+        .task {
+            // Keep the login transition responsive. Private resources are loaded
+            // immediately after the shell is visible, without blocking login.
+            await Task.yield()
+            MVDPrivateArchiveImporter.importPendingCMMArchives()
+            store.loadPrivateTrainingIndex()
         }
     }
 }
@@ -335,11 +348,9 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 MVDLogo().frame(width: 72, height: 72)
-                Text("VISUAL INTELLIGENCE SEARCH").font(.title3.weight(.black))
+                Text("AMERICAN AIRLINES").font(.title3.weight(.black))
                 Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").foregroundStyle(.secondary)
                 HStack {
-                    Label("LOCAL TRAINING: \(store.training.count) RECORDS", systemImage: "externaldrive.fill")
-                        .font(.caption.weight(.bold)).foregroundStyle(.green)
                     Spacer()
                     Button("RELOAD") { store.loadPrivateTrainingIndex() }
                         .font(.caption.weight(.bold)).buttonStyle(.bordered)
