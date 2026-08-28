@@ -641,13 +641,56 @@ struct SearchResult: View {
     let onNegativeFeedback: () -> Void
     @State private var isSpeaking = false
     @State private var feedback: Bool?
+
+    private var aardManualLabel: String {
+        let normalizedManual = manual.uppercased().replacingOccurrences(of: "AADR", with: "AARD")
+        if normalizedManual.contains("AARD-300") { return "AARD-300" }
+        if normalizedManual.contains("AARD-200") { return "AARD-200" }
+
+        let fleetAircraft = MVDLocalFleetCatalog.all.first {
+            $0.nose.caseInsensitiveCompare(payload.aircraftNose) == .orderedSame
+        }
+        let model = (fleetAircraft?.model ?? payload.model).uppercased().replacingOccurrences(of: " ", with: "-")
+        return model.contains("300") ? "AARD-300" : "AARD-200"
+    }
+
+    private var displayedManual: String {
+        if payload.isAadr { return aardManualLabel }
+        let value = (manual.isEmpty ? payload.manualType : manual).uppercased()
+        return value.replacingOccurrences(of: "AADR", with: "AARD")
+    }
+
+    private func documentURL(from raw: String) -> URL? {
+        guard let match = raw.range(of: #"https?://[^\s)\]]+"#, options: .regularExpression) else { return nil }
+        return URL(string: String(raw[match]).replacingOccurrences(of: "\\&", with: "&"))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
             Text("ATA \(payload.ataChapter.isEmpty ? "—" : payload.ataChapter)\(payload.subAta.isEmpty ? "" : "-\(payload.subAta)")").font(.title2.weight(.black))
             if !payload.partName.isEmpty { Text(payload.partName).font(.headline).foregroundStyle(.blue) }
-            Text("Manual: \(payload.manualType.isEmpty ? "—" : payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
-            Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode) • MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
+            Text("Manual: \(displayedManual.isEmpty ? "—" : displayedManual)")
+            if !eicas.isEmpty {
+                Text("EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)").foregroundStyle(.secondary)
+            }
+            if !fim.isEmpty {
+                Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode)").foregroundStyle(.secondary)
+            }
+            if !maint.isEmpty {
+                Text("MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
+            }
+            if payload.isAadr {
+                Label("\(aardManualLabel) ITEM", systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.orange)
+                if let aardURL = documentURL(from: payload.aadrLink) {
+                    Link(destination: aardURL) {
+                        Label("OPEN \(aardManualLabel) DOCUMENT", systemImage: "link")
+                    }
+                    .foregroundStyle(.orange)
+                }
+            }
             if let url = payload.documentURL {
                 Link(destination: url) { Label("OPEN DOCUMENT", systemImage: "link") }
             } else {
