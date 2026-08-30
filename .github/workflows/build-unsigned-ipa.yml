@@ -22,6 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           pod install --repo-update
+          unzip -o SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
 
       - name: Build unsigned device app
         run: |
