@@ -118,20 +118,35 @@ final class MVDLocalStore: ObservableObject {
 
     @Published private(set) var lastSearchEmbedding: [Double] = []
     @Published private(set) var searchFeedback: [String: Bool] = [:]
+    private var hasPreparedPrivateTraining = false
 
     init() {}
 
-    /// Prepares private resources after the login shell is already visible.
-    /// Archive extraction, JSON decoding and embedding hydration run off the
-    /// main thread so Search and Dashboard remain immediately interactive.
+    /// Restores the cached index after the login shell is visible. The
+    /// expensive scan/rebuild runs only on the first launch or after an
+    /// explicit training update, never on every app start.
     func preparePrivateTraining() {
-        beginPrivateTrainingLoad(importArchives: true)
+        guard !hasPreparedPrivateTraining, !isPreparing else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            if let snapshot = self.loadCachedTrainingSnapshot() {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.applyTrainingSnapshot(snapshot)
+                    self.hasPreparedPrivateTraining = true
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.beginPrivateTrainingLoad(importArchives: true)
+                }
+            }
+        }
     }
 
     /// Reloads only files already present on the iPad. Nothing is uploaded and
     /// the directory structure remains the Android-compatible search hierarchy.
     func loadPrivateTrainingIndex() {
-        beginPrivateTrainingLoad(importArchives: false)
+        beginPrivateTrainingLoad(importArchives: true)
     }
 
     private func beginPrivateTrainingLoad(importArchives: Bool) {
@@ -142,17 +157,93 @@ final class MVDLocalStore: ObservableObject {
             if importArchives {
                 MVDPrivateArchiveImporter.importPendingCMMArchives()
             }
-            let snapshot = self.buildPrivateTrainingIndex()
+            // The cache is invalidated by a local training-file/archive
+            // signature. This avoids decoding and hydrating the whole library
+            // on every app launch while still picking up a new import.
+            let snapshot = self.loadCachedTrainingIndex() ?? {
+                let fresh = self.buildPrivateTrainingIndex()
+                self.saveCachedTrainingIndex(fresh)
+                return fresh
+            }()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                let importedIDs = Set(snapshot.training.map(\.id))
-                self.training.removeAll { importedIDs.contains($0.id) }
-                self.training.append(contentsOf: snapshot.training)
-                self.routeByTrainingID = snapshot.routes
-                self.audit = self.makeAuditItems(from: snapshot.training, routes: snapshot.routes)
+                self.applyTrainingSnapshot(snapshot)
+                self.hasPreparedPrivateTraining = true
                 self.isPreparing = false
             }
         }
+    }
+
+    private struct TrainingIndexCache: Codable {
+        let signature: String
+        let training: [MVDTrainingPayload]
+        let routes: [String: MVDTrainingRoute]
+    }
+
+    private var trainingCacheURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("smartlookapp-training-index-cache.json")
+    }
+
+    private func loadCachedTrainingIndex() -> (training: [MVDTrainingPayload], routes: [String: MVDTrainingRoute])? {
+        guard let data = try? Data(contentsOf: trainingCacheURL),
+              let cache = try? JSONDecoder().decode(TrainingIndexCache.self, from: data),
+              cache.signature == trainingSourceSignature() else { return nil }
+        return (cache.training, cache.routes)
+    }
+
+    private func loadCachedTrainingSnapshot() -> (training: [MVDTrainingPayload], routes: [String: MVDTrainingRoute])? {
+        guard let data = try? Data(contentsOf: trainingCacheURL),
+              let cache = try? JSONDecoder().decode(TrainingIndexCache.self, from: data) else { return nil }
+        return (cache.training, cache.routes)
+    }
+
+    private func applyTrainingSnapshot(_ snapshot: (training: [MVDTrainingPayload], routes: [String: MVDTrainingRoute])) {
+        let importedIDs = Set(snapshot.training.map(\.id))
+        training.removeAll { importedIDs.contains($0.id) }
+        training.append(contentsOf: snapshot.training)
+        routeByTrainingID = snapshot.routes
+        audit = makeAuditItems(from: snapshot.training, routes: snapshot.routes)
+    }
+
+    private func saveCachedTrainingIndex(_ snapshot: (training: [MVDTrainingPayload], routes: [String: MVDTrainingRoute])) {
+        let cache = TrainingIndexCache(
+            signature: trainingSourceSignature(),
+            training: snapshot.training,
+            routes: snapshot.routes
+        )
+        guard let data = try? JSONEncoder().encode(cache) else { return }
+        let folder = trainingCacheURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: trainingCacheURL, options: .atomic)
+    }
+
+    /// Metadata-only fingerprint: it does not read image or JSON contents.
+    /// Any imported/updated file changes the signature and causes one rebuild.
+    private func trainingSourceSignature() -> String {
+        let fm = FileManager.default
+        var parts: [String] = []
+        let bases = [
+            fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        ]
+        for base in bases {
+            guard let enumerator = fm.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]) else { continue }
+            for case let url as URL in enumerator {
+                guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                let inTrainingTree = url.pathComponents.contains {
+                    $0.caseInsensitiveCompare("TrainingData") == .orderedSame
+                }
+                let pendingArchive = url.pathExtension.caseInsensitiveCompare("zip") == .orderedSame
+                    && url.lastPathComponent.localizedCaseInsensitiveContains("cmm")
+                guard inTrainingTree || pendingArchive else { continue }
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                let size = values?.fileSize ?? 0
+                let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+                parts.append("\(url.path)|\(size)|\(modified)")
+            }
+        }
+        return parts.sorted().joined(separator: "\n")
     }
 
     /// Reads only files already present on the iPad. This method is called on a
@@ -932,7 +1023,7 @@ private struct MVDAndroidTrainingRecord: Decodable {
     }
 }
 
-private struct MVDTrainingRoute {
+private struct MVDTrainingRoute: Codable {
     let customer: String
     let manufacturer: String
     let model: String
