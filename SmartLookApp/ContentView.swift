@@ -556,9 +556,14 @@ struct SearchView: View {
         }
         .onChange(of: selectedPhotos) { items in
             guard let item = items.first else { return }
+            // Clear the PhotosPicker selection immediately. The picker can
+            // otherwise remain presented while the transferable is decoded,
+            // making the gallery appear frozen for several seconds.
+            selectedPhotos.removeAll()
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    await MainActor.run { sourceImage = image; extractedImage = nil; imageStatus = "Full image loaded locally" }
+                    let oriented = image.normalizedForVision()
+                    await MainActor.run { sourceImage = oriented; extractedImage = nil; imageStatus = "Full image loaded locally" }
                 }
             }
         }
@@ -810,6 +815,7 @@ struct SearchResult: View {
     }
 
     private func openDocument(_ url: URL, title: String) {
+        MVDLocalSpeech.shared.speakDocumentFound(type: displayedManual, item: payload.item)
         documentTarget = MVDDocumentTarget(title: title, url: url, context: documentContext(for: url))
     }
 
@@ -945,6 +951,23 @@ private struct MVDDocumentBrowser: View {
     @State private var documentText = ""
     @State private var scanRequestID: UUID?
     @State private var pageJumpRequest: MVDPageJumpRequest?
+    @State private var portalLoginCompleted = false
+
+    /// All manuals use the same two-stage portal flow. The origin establishes
+    /// the site's session first; the exact document route is loaded only in a
+    /// second web view after sign-in.
+    private var portalAuthenticationURL: URL {
+        if target.context.manualType.uppercased().contains("CMM") {
+            return URL(string: "https://pfloginapp.cloud.aa.com/loginb2e?flowId=hgozfYkqWI")!
+        }
+        guard var components = URLComponents(url: target.url, resolvingAgainstBaseURL: false) else {
+            return target.url
+        }
+        components.path = "/"
+        components.query = nil
+        components.fragment = nil
+        return components.url ?? target.url
+    }
 
     var body: some View {
         NavigationStack {
@@ -973,19 +996,41 @@ private struct MVDDocumentBrowser: View {
                 .padding(.horizontal, 10)
 
                 ZStack {
+                    // Keep this web view alive after sign-in. Its default
+                    // website data store retains the portal cookies while the
+                    // document web view is opened above it.
                     MVDDocumentWebView(
-                        url: target.url,
-                        scanRequestID: scanRequestID,
-                        pageJumpRequest: pageJumpRequest,
+                        url: portalAuthenticationURL,
+                        scanRequestID: nil,
+                        pageJumpRequest: nil,
                         onStateChange: { loading, title, text in
-                            isLoading = loading
-                            loadedTitle = title
-                            documentText = text
-                            MVDDocumentSession.shared.update(context: target.context, text: text)
+                            if !portalLoginCompleted {
+                                isLoading = loading
+                                loadedTitle = title
+                                documentText = text
+                            }
                         }
                     )
+                    .opacity(portalLoginCompleted ? 0 : 1)
+                    .allowsHitTesting(!portalLoginCompleted)
+                    .accessibilityHidden(portalLoginCompleted)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
+                    if portalLoginCompleted {
+                        MVDDocumentWebView(
+                            url: target.url,
+                            scanRequestID: scanRequestID,
+                            pageJumpRequest: pageJumpRequest,
+                            onStateChange: { loading, title, text in
+                                isLoading = loading
+                                loadedTitle = title
+                                documentText = text
+                                MVDDocumentSession.shared.update(context: target.context, text: text)
+                            }
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
+                    }
                     if isLoading {
                         ProgressView("Loading document…")
                             .padding(12)
@@ -994,7 +1039,31 @@ private struct MVDDocumentBrowser: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if !loadedTitle.isEmpty {
+                if !portalLoginCompleted {
+                    VStack(spacing: 6) {
+                        Text("PORTAL SIGN-IN REQUIRED")
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(.orange)
+                        Text("Sign in in the portal above, then open the exact manual in a new tab.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            portalLoginCompleted = true
+                            isLoading = true
+                            loadedTitle = ""
+                            documentText = ""
+                        } label: {
+                            Label("OPEN DOCUMENT", systemImage: "doc.text.magnifyingglass")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                    }
+                    .padding(.horizontal, 10)
+                }
+
+                if portalLoginCompleted, !loadedTitle.isEmpty {
                     Text(loadedTitle)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -1008,7 +1077,7 @@ private struct MVDDocumentBrowser: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(mateSession.isReading)
+                .disabled(mateSession.isReading || !portalLoginCompleted)
 
                 if mateSession.pagesRead > 0 {
                     Text(mateSession.isReading
@@ -1683,6 +1752,41 @@ private enum MVDLocalExtraction {
 private final class MVDLocalSpeech {
     static let shared = MVDLocalSpeech()
     private let synthesizer = AVSpeechSynthesizer()
+    private let phraseLock = NSLock()
+    private var phraseIndex = 0
+
+    /// Mirrors Mate Android's documentFoundPhrase() rotation. The text is kept
+    /// separate from the speech engine so Sherpa-ONNX/Ryan can use the same
+    /// phrases when the local neural voice is installed on iOS.
+    private func documentFoundPhrase(type: String, item: String, firstName: String = "") -> String {
+        let cleanItem = item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "requested item" : item.trimmingCharacters(in: .whitespacesAndNewlines)
+        let document = type.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "document" : type.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "there" : firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let phrases = [
+            "I found the \(document) you requested for the \(cleanItem).",
+            "The \(document) for the \(cleanItem) is ready to open.",
+            "I located the \(document) you asked for, \(name).",
+            "Good news, \(name). I found the \(document) for the \(cleanItem).",
+            "The requested \(document) is ready for the \(cleanItem).",
+            "I have the \(document) you requested. It is ready to open.",
+            "All set. I found the \(document) for the \(cleanItem).",
+            "\(name), I tracked down the \(document) you wanted.",
+            "There we go. The \(document) for the \(cleanItem) is ready.",
+            "Your requested \(document) has been found and is ready to open."
+        ]
+        phraseLock.lock()
+        defer { phraseLock.unlock() }
+        let phrase = phrases[phraseIndex % phrases.count]
+        phraseIndex += 1
+        return phrase
+    }
+
+    func speakDocumentFound(type: String, item: String, firstName: String = "") {
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: documentFoundPhrase(type: type, item: item, firstName: firstName))
+        utterance.rate = 0.48
+        synthesizer.speak(utterance)
+    }
 
     func speak(_ payload: MVDTrainingPayload) {
         synthesizer.stopSpeaking(at: .immediate)
