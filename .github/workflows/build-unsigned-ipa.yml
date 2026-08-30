@@ -26,10 +26,19 @@ jobs:
       - name: Build unsigned device app
         run: |
           set -euo pipefail
-          unzip -oq SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
           rm -rf build
           mkdir -p build
-          xcodebuild             -workspace SmartLookApp.xcworkspace             -scheme SmartLookApp             -sdk iphoneos             -configuration Release             -derivedDataPath build/DerivedData             CONFIGURATION_BUILD_DIR="$PWD/build/App"             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             DEVELOPMENT_TEAM=""             clean build 2>&1 | tee build/xcodebuild.log
+          xcodebuild \
+            -workspace SmartLookApp.xcworkspace \
+            -scheme SmartLookApp \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CONFIGURATION_BUILD_DIR="$PWD/build/App" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM="" \
+            clean build 2>&1 | tee build/xcodebuild.log
 
       - name: Publish build diagnostics
         if: always()
