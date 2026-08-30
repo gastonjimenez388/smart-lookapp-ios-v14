@@ -6,6 +6,7 @@ import Vision
 import ImageIO
 import AVFoundation
 import CoreImage
+import WebKit
 
 // MARK: - Sanitized MVD session
 
@@ -522,6 +523,7 @@ struct SearchView: View {
                 if resultShown {
                     if results.indices.contains(resultIndex) {
                         SearchResult(
+                            session: session,
                             payload: results[resultIndex],
                             manual: manual,
                             eicas: eicas,
@@ -737,6 +739,7 @@ private enum MVDSearchFormatter {
 }
 
 struct SearchResult: View {
+    let session: MVDSession
     let payload: MVDTrainingPayload
     let manual: String
     let eicas: String
@@ -749,6 +752,16 @@ struct SearchResult: View {
     let onNegativeFeedback: () -> Void
     @State private var isSpeaking = false
     @State private var feedback: Bool?
+    @State private var showQualificationStatus = false
+    @State private var documentTarget: MVDDocumentTarget?
+
+    private var qualificationRequirements: [MVDQualificationKind] {
+        var requirements: [MVDQualificationKind] = []
+        if payload.isRii { requirements.append(.rii) }
+        if payload.isLmp { requirements.append(.lmp) }
+        if payload.isEtops { requirements.append(.etops) }
+        return requirements
+    }
 
     private var aardManualLabel: String {
         let normalizedManual = manual.uppercased().replacingOccurrences(of: "AADR", with: "AARD")
@@ -776,6 +789,38 @@ struct SearchResult: View {
         return URL(string: String(raw[match]).replacingOccurrences(of: "\\&", with: "&"))
     }
 
+    private func documentContext(for url: URL) -> MVDDocumentContext {
+        let ata = [payload.ataChapter, payload.subAta]
+            .filter { !$0.isEmpty && $0 != "N/A" }
+            .joined(separator: "-")
+        let searchTerm = [eicas, fim, maint].first { !$0.isEmpty } ?? payload.partName
+        return MVDDocumentContext(
+            recordId: payload.id,
+            customerCode: payload.customerCode.isEmpty ? "AA" : payload.customerCode,
+            aircraftNose: session.nose,
+            model: session.aircraft?.model ?? payload.model,
+            manualType: displayedManual,
+            ata: ata,
+            item: payload.item,
+            pageNumber: payload.pageNumber,
+            partName: payload.partName,
+            searchTerm: searchTerm,
+            documentURL: url.absoluteString
+        )
+    }
+
+    private func openDocument(_ url: URL, title: String) {
+        documentTarget = MVDDocumentTarget(title: title, url: url, context: documentContext(for: url))
+    }
+
+    @ViewBuilder
+    private func openDocumentButton(_ title: String, url: URL, tint: Color? = nil) -> some View {
+        Button { openDocument(url, title: title) } label: {
+            Label(title, systemImage: "safari")
+        }
+        .foregroundStyle(tint ?? .blue)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
@@ -797,10 +842,7 @@ struct SearchResult: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.red)
                     if let riiURL = documentURL(from: payload.riiLink) {
-                        Link(destination: riiURL) {
-                            Label("OPEN RII DOCUMENT", systemImage: "link")
-                        }
-                        .foregroundStyle(.red)
+                        openDocumentButton("OPEN RII DOCUMENT", url: riiURL, tint: .red)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -809,41 +851,40 @@ struct SearchResult: View {
                 .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
             }
             if payload.isLmp, let lmpURL = documentURL(from: payload.lmpLink) {
-                Link(destination: lmpURL) {
-                    Label("OPEN LMP DOCUMENT", systemImage: "link")
-                }
-                .foregroundStyle(.orange)
+                openDocumentButton("OPEN LMP DOCUMENT", url: lmpURL, tint: .orange)
             }
             if payload.isEtops, let etopsURL = documentURL(from: payload.etopsLink) {
-                Link(destination: etopsURL) {
-                    Label("OPEN ETOPS DOCUMENT", systemImage: "link")
-                }
-                .foregroundStyle(.orange)
+                openDocumentButton("OPEN ETOPS DOCUMENT", url: etopsURL, tint: .orange)
             }
             if payload.isEo, let eoURL = documentURL(from: payload.eoLink) {
-                Link(destination: eoURL) {
-                    Label("OPEN EO DOCUMENT", systemImage: "link")
-                }
-                .foregroundStyle(.orange)
+                openDocumentButton("OPEN EO DOCUMENT", url: eoURL, tint: .orange)
             }
             if payload.isAadr {
                 Label("\(aardManualLabel) ITEM", systemImage: "exclamationmark.triangle.fill")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.orange)
                 if let aardURL = documentURL(from: payload.aadrLink) {
-                    Link(destination: aardURL) {
-                        Label("OPEN \(aardManualLabel) DOCUMENT", systemImage: "link")
-                    }
-                    .foregroundStyle(.orange)
+                    openDocumentButton("OPEN \(aardManualLabel) DOCUMENT", url: aardURL, tint: .orange)
                 }
             }
+            if !qualificationRequirements.isEmpty {
+                Button {
+                    showQualificationStatus = true
+                } label: {
+                    Label("Qualification Status", systemImage: "person.badge.shield.checkmark")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.blue)
+                .accessibilityHint("Opens the live qualification report for the selected aircraft and alert type")
+            }
             if let url = payload.documentURL {
-                Link(destination: url) { Label("OPEN DOCUMENT", systemImage: "link") }
+                openDocumentButton("OPEN DOCUMENT", url: url)
             } else {
                 Label("DOCUMENT LINK NOT AVAILABLE", systemImage: "link.slash").foregroundStyle(.secondary)
             }
             if let related = payload.relatedDocumentURL {
-                Link(destination: related) { Label("RELATED DOCUMENT / CHECK LINK", systemImage: "link") }.foregroundStyle(.green)
+                openDocumentButton("RELATED DOCUMENT / CHECK LINK", url: related, tint: .green)
             }
             Text(status).font(.caption.weight(.bold)).foregroundStyle(status == "MATCH FOUND" ? .green : .yellow)
             if total > 1 {
@@ -872,6 +913,320 @@ struct SearchResult: View {
             }
         }
         .card()
+        .sheet(isPresented: $showQualificationStatus) {
+            QualificationStatusOverlay(session: session, requirements: qualificationRequirements)
+        }
+        .sheet(item: $documentTarget) { target in
+            MVDDocumentBrowser(target: target)
+        }
+    }
+}
+
+private struct MVDDocumentTarget: Identifiable {
+    let id = UUID()
+    let title: String
+    let url: URL
+    let context: MVDDocumentContext
+}
+
+private struct MVDPageJumpRequest: Identifiable {
+    let id = UUID()
+    let page: String
+}
+
+/// Visor web interno. Mantiene el documento y la sesión del portal dentro de
+/// SmartLookApp; no entrega credenciales ni contenido a un navegador externo.
+private struct MVDDocumentBrowser: View {
+    let target: MVDDocumentTarget
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var mateSession = MVDMateReadingSession.shared
+    @State private var isLoading = true
+    @State private var loadedTitle = ""
+    @State private var documentText = ""
+    @State private var scanRequestID: UUID?
+    @State private var pageJumpRequest: MVDPageJumpRequest?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("DOCUMENT CONTEXT")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(.blue)
+                    Text("\(target.context.customerCode) • \(target.context.model) • \(target.context.aircraftNose) • \(target.context.manualType)")
+                        .font(.caption.weight(.semibold))
+                    Text("ATA \(target.context.ata.isEmpty ? "—" : target.context.ata) • \(target.context.partName.isEmpty ? target.context.recordId : target.context.partName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if !target.context.item.isEmpty {
+                        Text("Selected item: \(target.context.item) • source page \(target.context.pageNumber.isEmpty ? "—" : target.context.pageNumber)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !documentText.isEmpty {
+                        Label("Document text captured locally for Mate (\(documentText.count) characters)", systemImage: "checkmark.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+
+                ZStack {
+                    MVDDocumentWebView(
+                        url: target.url,
+                        scanRequestID: scanRequestID,
+                        pageJumpRequest: pageJumpRequest,
+                        onStateChange: { loading, title, text in
+                            isLoading = loading
+                            loadedTitle = title
+                            documentText = text
+                            MVDDocumentSession.shared.update(context: target.context, text: text)
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
+                    if isLoading {
+                        ProgressView("Loading document…")
+                            .padding(12)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if !loadedTitle.isEmpty {
+                    Text(loadedTitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Button {
+                    mateSession.begin(context: target.context)
+                    scanRequestID = UUID()
+                } label: {
+                    Label("MATE • READ OPEN PAGE + 50", systemImage: "text.magnifyingglass")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(mateSession.isReading)
+
+                if mateSession.pagesRead > 0 {
+                    Text(mateSession.isReading
+                         ? "Mate reading pages: \(mateSession.pagesRead)/51…"
+                         : "Mate read \(mateSession.pagesRead) page(s) locally.")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(mateSession.isReading ? .blue : .green)
+                }
+                ForEach(mateSession.observations) { observation in
+                    HStack {
+                        Label("ITEM \(observation.item) → TABLE PAGE \(observation.tablePage)", systemImage: "arrow.turn.down.right")
+                            .font(.caption2.weight(.bold))
+                        Spacer()
+                        Button("GO") {
+                            pageJumpRequest = MVDPageJumpRequest(page: observation.tablePage)
+                        }
+                        .font(.caption2.weight(.bold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                }
+                Text("Sign in manually if the portal requests credentials; SmartLookApp does not store them.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 10)
+            }
+            .padding(10)
+            .navigationTitle(target.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct MVDDocumentWebView: UIViewRepresentable {
+    let url: URL
+    let scanRequestID: UUID?
+    let pageJumpRequest: MVDPageJumpRequest?
+    let onStateChange: (Bool, String, String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onStateChange: onStateChange) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.allowsInlineMediaPlayback = true
+        let controller = WKUserContentController()
+        controller.add(context.coordinator, name: "mateScan")
+        configuration.userContentController = controller
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.load(URLRequest(url: url))
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        if let scanRequestID, context.coordinator.lastScanRequestID != scanRequestID {
+            context.coordinator.lastScanRequestID = scanRequestID
+            context.coordinator.scanNextPages(in: webView, limit: 51)
+        }
+        if let pageJumpRequest, context.coordinator.lastPageJumpID != pageJumpRequest.id {
+            context.coordinator.lastPageJumpID = pageJumpRequest.id
+            context.coordinator.goToPage(pageJumpRequest.page, in: webView)
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        let onStateChange: (Bool, String, String) -> Void
+        var lastScanRequestID: UUID?
+        var lastPageJumpID: UUID?
+
+        init(onStateChange: @escaping (Bool, String, String) -> Void) {
+            self.onStateChange = onStateChange
+        }
+
+        func scanNextPages(in webView: WKWebView, limit: Int) {
+            webView.evaluateJavaScript(scanScript(limit: limit), completionHandler: nil)
+        }
+
+        func goToPage(_ page: String, in webView: WKWebView) {
+            let pageJSON = (try? JSONSerialization.data(withJSONObject: page))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+            let script = """
+            (() => {
+              const wanted = \(pageJSON);
+              const inputs = Array.from(document.querySelectorAll('input'));
+              const input = inputs.find(node => /page|pagina/i.test(node.getAttribute('aria-label') || '') || /page|pagina/i.test(node.getAttribute('placeholder') || ''));
+              if (!input) return false;
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+              if (setter) setter.call(input, wanted); else input.value = wanted;
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+              input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+              input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+              return true;
+            })();
+            """
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+
+        private func scanScript(limit: Int) -> String {
+            """
+            (() => {
+              const maxPages = \(limit);
+              const post = (payload) => {
+                try { window.webkit.messageHandlers.mateScan.postMessage(payload); } catch (_) {}
+              };
+              const normalized = value => (value || '').toString().replace(/\\s+/g, ' ').trim();
+              const pageNumber = body => {
+                const match = body.match(/(?:^|\\s)(\\d{1,4})\\s*(?:of|de)\\s*\\d{1,4}(?:\\s|$)/i);
+                return match ? match[1] : '';
+              };
+              const visible = node => !!node && !!(node.offsetWidth || node.offsetHeight || node.getClientRects().length);
+              const nextControl = () => Array.from(document.querySelectorAll('button,a,[role=button],input'))
+                .filter(visible)
+                .find(node => {
+                  const text = normalized(node.innerText || node.textContent || node.value || '').toUpperCase();
+                  const label = normalized(node.getAttribute('aria-label') || node.getAttribute('title') || '').toUpperCase();
+                  return /^(NEXT|>|›|»)$/.test(text) || /NEXT|PAGE DOWN|NEXT PAGE|SIGUIENTE/.test(label);
+                });
+              let index = 0;
+              const visited = new Set();
+              const capture = () => {
+                const body = normalized(document.body ? document.body.innerText || '' : '');
+                const currentURL = location.href;
+                const currentPage = pageNumber(body);
+                const key = currentURL + '|' + currentPage + '|' + body.slice(0, 160);
+                if (visited.has(key)) { post({ kind: 'done' }); return; }
+                visited.add(key);
+                post({ kind: 'page', index, pageNumber: currentPage, url: currentURL, title: document.title || '', text: body });
+                if (index + 1 >= maxPages) { post({ kind: 'done' }); return; }
+                const next = nextControl();
+                if (!next) { post({ kind: 'done' }); return; }
+                index += 1;
+                next.click();
+                window.setTimeout(capture, 1500);
+              };
+              capture();
+            })();
+            """
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "mateScan", let body = message.body as? [String: Any],
+                  let kind = body["kind"] as? String else { return }
+            if kind == "done" {
+                DispatchQueue.main.async { MVDMateReadingSession.shared.finish() }
+                return
+            }
+            guard kind == "page" else { return }
+            let index = (body["index"] as? NSNumber)?.intValue ?? 0
+            let snapshot = MVDMatePageSnapshot(
+                index: index,
+                pageNumber: body["pageNumber"] as? String ?? "",
+                url: body["url"] as? String ?? "",
+                title: body["title"] as? String ?? "",
+                text: body["text"] as? String ?? ""
+            )
+            DispatchQueue.main.async { MVDMateReadingSession.shared.append(snapshot) }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            DispatchQueue.main.async { self.onStateChange(true, "", "") }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            captureText(from: webView, remainingAttempts: 8)
+        }
+
+        private func captureText(from webView: WKWebView, remainingAttempts: Int) {
+            webView.evaluateJavaScript("document.body ? (document.body.innerText || '') : ''") { value, _ in
+                let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                DispatchQueue.main.async {
+                    self.onStateChange(false, webView.title ?? "", text)
+                    if text.isEmpty && remainingAttempts > 0 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            self.captureText(from: webView, remainingAttempts: remainingAttempts - 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            DispatchQueue.main.async { self.onStateChange(false, "", "") }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            DispatchQueue.main.async { self.onStateChange(false, "", "") }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let allowedSchemes = ["http", "https", "blob", "data", "about"]
+            if let scheme = navigationAction.request.url?.scheme?.lowercased(), allowedSchemes.contains(scheme) {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            // Algunos visores usan target=_blank: se mantiene dentro del mismo
+            // overlay y no se delega a otra aplicación.
+            if navigationAction.targetFrame == nil {
+                webView.load(navigationAction.request)
+            }
+            return nil
+        }
     }
 }
 
@@ -1338,6 +1693,260 @@ private final class MVDLocalSpeech {
     }
 
     func stop() { synthesizer.stopSpeaking(at: .immediate) }
+}
+
+// MARK: - Live Qualification Status
+
+private enum MVDQualificationKind: String, CaseIterable, Codable, Identifiable {
+    case rii = "RII"
+    case lmp = "LMP"
+    case etops = "ETOPS"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+}
+
+private struct MVDQualificationResult: Identifiable {
+    let id = UUID()
+    let kind: MVDQualificationKind
+    let qualified: Bool?
+    let detail: String
+}
+
+private enum MVDQualificationPortal {
+    static let reportURL = URL(string: "https://aa.sumtotal.host/jasperserver-pro/flow.html?_flowId=viewReportFlow&standAlone=true&ParentFolderUri=%2FCustom%2FReports%2FBusiness_Units%2FTechnical_Operations%2FMy_Reports_TO&reportUnit=%2FCustom%2FReports%2FBusiness_Units%2FTechnical_Operations%2FMy_Reports_TO%2FT01_Main_report_1&Portal=1")!
+
+    static func automationScript(model: String, requirements: [String]) -> String {
+        let modelJSON = jsonLiteral(model)
+        let requirementsJSON = jsonLiteral(requirements)
+        return """
+        (() => {
+          const aircraftModel = \(modelJSON);
+          const requested = \(requirementsJSON);
+          const messageName = "qualificationStatus";
+          const normalized = value => (value || "").toString().replace(/[\\u2013\\u2014]/g, "-").replace(/\\s+/g, " ").trim().toUpperCase();
+          const post = (event, states, status) => {
+            try { window.webkit.messageHandlers[messageName].postMessage({ event, states, status }); } catch (_) {}
+          };
+          const textOf = element => normalized(element && (element.innerText || element.textContent));
+          const visible = element => !!element && !!(element.offsetWidth || element.offsetHeight || element.getClientRects().length);
+          const modelText = normalized(aircraftModel).replace(/-/g, " ");
+          const aliases = kind => [
+            modelText + " " + kind,
+            normalized(aircraftModel) + " " + kind,
+            modelText + "-" + kind,
+            "B777 " + kind
+          ];
+          const clickText = candidates => {
+            const wanted = candidates.map(normalized);
+            const nodes = Array.from(document.querySelectorAll("button,[role=button],a,label,li,option,span,div"));
+            const match = nodes.find(node => visible(node) && wanted.some(value => textOf(node) === value));
+            if (match) { match.click(); return true; }
+            return false;
+          };
+          const selectOption = candidates => {
+            const wanted = candidates.map(normalized);
+            for (const select of document.querySelectorAll("select")) {
+              const option = Array.from(select.options).find(item => wanted.some(value => normalized(item.textContent) === value || normalized(item.textContent).includes(value)));
+              if (option) {
+                select.value = option.value;
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+                return true;
+              }
+            }
+            return false;
+          };
+          const parseStates = bodyText => {
+            const upper = normalized(bodyText);
+            return requested.map(kind => {
+              const index = upper.indexOf(kind);
+              if (index < 0) return { kind, qualified: null, detail: "Qualification not present in report" };
+              const excerpt = upper.slice(index, index + 320);
+              const notQualified = /NOT QUALIFIED|UNQUALIFIED|NOT\\s+CURRENT/.test(excerpt);
+              const qualified = !notQualified && /\\bQUALIFIED\\b/.test(excerpt) ? true : (notQualified ? false : null);
+              return { kind, qualified, detail: excerpt.slice(0, 180) };
+            });
+          };
+          let controlsApplied = false;
+          const run = () => {
+            const bodyText = document.body ? document.body.innerText || "" : "";
+            const upper = normalized(bodyText);
+            if (upper.includes("SSO ERROR") || upper.includes("ERR-6ERR-4")) {
+              post("sso_error", [], "The qualification portal requires American Airlines sign-in.");
+              return;
+            }
+            const hasControls = upper.includes("INPUT CONTROLS") || upper.includes("QUALIFICATION TYPE");
+            if (!hasControls) {
+              post("waiting", [], "Sign in to the qualification portal; SmartLookApp will continue after the report loads.");
+              return;
+            }
+            if (controlsApplied) {
+              post("result", parseStates(bodyText), "Qualification status read from the live report.");
+              return;
+            }
+            requested.forEach(kind => {
+              const candidates = aliases(kind);
+              selectOption(candidates);
+              clickText(candidates);
+            });
+            selectOption([modelText + " RUN", normalized(aircraftModel) + " RUN", "B777 RUN"]);
+            clickText(["APPLY"]);
+            controlsApplied = true;
+            const states = parseStates(document.body ? document.body.innerText || "" : "");
+            post("scan", states, "Qualification report loaded; applying requested filters…");
+            window.setTimeout(() => {
+              clickText(["OK"]);
+              const finalStates = parseStates(document.body ? document.body.innerText || "" : "");
+              post("result", finalStates, "Qualification status read from the live report.");
+            }, 4500);
+          };
+          run();
+          window.setInterval(run, 7000);
+        })();
+        """
+    }
+
+    private static func jsonLiteral(_ value: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value),
+              let string = String(data: data, encoding: .utf8) else { return "null" }
+        return string
+    }
+}
+
+private struct QualificationStatusOverlay: View {
+    let session: MVDSession
+    let requirements: [MVDQualificationKind]
+    @Environment(\.dismiss) private var dismiss
+    @State private var results: [MVDQualificationResult] = []
+    @State private var portalStatus = "Opening live Qualification Status report…"
+
+    private var model: String { session.aircraft?.model ?? "B777-200" }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LIVE QUALIFICATION STATUS")
+                        .font(.headline.weight(.black))
+                    Text("Aircraft: \(model) • Nose: \(session.nose)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Requested: \(requirements.map(\.displayName).joined(separator: ", "))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !results.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(results) { result in
+                            HStack {
+                                Text("USER \(result.kind.displayName)")
+                                    .font(.subheadline.weight(.bold))
+                                Spacer()
+                                if result.qualified == true {
+                                    Label("QUALIFIED", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                                } else if result.qualified == false {
+                                    Label("NOT QUALIFIED", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                                } else {
+                                    Label("NOT DETECTED", systemImage: "questionmark.circle.fill").foregroundStyle(.yellow)
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                Text(portalStatus)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(portalStatus.localizedCaseInsensitiveContains("requires") ? .orange : .secondary)
+
+                QualificationStatusWebView(
+                    session: session,
+                    requirements: requirements,
+                    onUpdate: { states, status in
+                        results = states
+                        portalStatus = status
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Text("La contraseña se introduce únicamente en el portal y no se almacena en SmartLookApp.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .navigationTitle("Qualification Status")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+        }
+    }
+}
+
+private struct QualificationStatusWebView: UIViewRepresentable {
+    let session: MVDSession
+    let requirements: [MVDQualificationKind]
+    let onUpdate: ([MVDQualificationResult], String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onUpdate: onUpdate) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        let controller = WKUserContentController()
+        controller.add(context.coordinator, name: "qualificationStatus")
+        let script = WKUserScript(
+            source: MVDQualificationPortal.automationScript(
+                model: session.aircraft?.model ?? "B777-200",
+                requirements: requirements.map(\.rawValue)
+            ),
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        controller.addUserScript(script)
+        configuration.userContentController = controller
+
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.load(URLRequest(url: MVDQualificationPortal.reportURL))
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        let onUpdate: ([MVDQualificationResult], String) -> Void
+
+        init(onUpdate: @escaping ([MVDQualificationResult], String) -> Void) { self.onUpdate = onUpdate }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "qualificationStatus",
+                  let body = message.body as? [String: Any] else { return }
+            let status = body["status"] as? String ?? "Qualification report updated."
+            let rawStates = body["states"] as? [[String: Any]] ?? []
+            let parsed = rawStates.compactMap { state -> MVDQualificationResult? in
+                guard let kindRaw = state["kind"] as? String,
+                      let kind = MVDQualificationKind(rawValue: kindRaw.uppercased()) else { return nil }
+                let qualified = state["qualified"] as? Bool
+                return MVDQualificationResult(kind: kind, qualified: qualified, detail: state["detail"] as? String ?? "")
+            }
+            DispatchQueue.main.async { self.onUpdate(parsed, status) }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let scheme = navigationAction.request.url?.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
+                decisionHandler(.cancel)
+                DispatchQueue.main.async { self.onUpdate([], "The portal requested an external application; it was blocked inside SmartLookApp.") }
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
 }
 
 // MARK: - Audit

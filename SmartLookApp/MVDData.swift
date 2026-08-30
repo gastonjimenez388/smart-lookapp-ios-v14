@@ -247,6 +247,44 @@ struct MVDTrainingPayload: Codable, Identifiable {
     }
 }
 
+/// Contexto local del resultado que abrió el usuario. Se conserva separado del
+/// HTML para que Mate pueda leer el documento y volver a vincularlo con la
+/// tarjeta original y, más adelante, con la verificación de stock.
+struct MVDDocumentContext: Codable, Hashable {
+    let recordId: String
+    let customerCode: String
+    let aircraftNose: String
+    let model: String
+    let manualType: String
+    let ata: String
+    let item: String
+    let pageNumber: String
+    let partName: String
+    let searchTerm: String
+    let documentURL: String
+}
+
+/// Page snapshot kept only in memory while Mate reads the open document.
+/// It is deliberately not Codable so raw document text cannot be persisted by
+/// the survey cache.
+struct MVDMatePageSnapshot {
+    let index: Int
+    let pageNumber: String
+    let url: String
+    let title: String
+    let text: String
+}
+
+/// A local cross-reference between the item selected in the drawing and the
+/// later parts table. Part numbers are intentionally absent from this model.
+struct MVDMateItemObservation: Identifiable, Hashable {
+    let id: String
+    let item: String
+    let drawingPage: String
+    let tablePage: String
+    let documentURL: String
+}
+
 struct MVDTrainingLink: Codable, Identifiable {
     let id = UUID()
     var manualType: String
@@ -460,4 +498,3 @@ enum MVDLocationData {
         return configuration.seats.first { $0.contains(seat: selection.location) }?.cmmNumber
     }
 }
-

@@ -20,6 +20,89 @@ enum MVDVisualSearchFormula {
     }
 }
 
+/// Documento actualmente abierto, disponible para la futura integración local
+/// de Mate. No persiste credenciales ni envía el contenido fuera del iPad.
+final class MVDDocumentSession: ObservableObject {
+    static let shared = MVDDocumentSession()
+
+    @Published private(set) var context: MVDDocumentContext?
+    @Published private(set) var pageText = ""
+
+    private init() {}
+
+    func update(context: MVDDocumentContext, text: String) {
+        self.context = context
+        self.pageText = text
+    }
+
+    func clear() {
+        context = nil
+        pageText = ""
+    }
+}
+
+/// In-memory reading session for Mate. Only item/page cross-references are
+/// retained as observations; raw pages and part numbers are never written to
+/// disk.
+final class MVDMateReadingSession: ObservableObject {
+    static let shared = MVDMateReadingSession()
+
+    @Published private(set) var context: MVDDocumentContext?
+    @Published private(set) var pagesRead = 0
+    @Published private(set) var isReading = false
+    @Published private(set) var observations: [MVDMateItemObservation] = []
+
+    private var pageTextByNumber: [String: String] = [:]
+    private var seenObservationIDs: Set<String> = []
+
+    private init() {}
+
+    func begin(context: MVDDocumentContext) {
+        self.context = context
+        pagesRead = 0
+        isReading = true
+        observations = []
+        pageTextByNumber = [:]
+        seenObservationIDs = []
+    }
+
+    func append(_ snapshot: MVDMatePageSnapshot) {
+        guard isReading else { return }
+        pagesRead += 1
+        let pageKey = snapshot.pageNumber.isEmpty ? "index-\(snapshot.index)" : snapshot.pageNumber
+        pageTextByNumber[pageKey] = snapshot.text
+
+        guard let context, !context.item.isEmpty, !snapshot.pageNumber.isEmpty else { return }
+        let upper = snapshot.text.uppercased()
+        let item = context.item.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard !item.isEmpty,
+              upper.range(of: #"\bPART\s+NUMBER\b"#, options: .regularExpression) != nil ||
+              upper.range(of: #"\bNOMENCLATURE\b"#, options: .regularExpression) != nil,
+              upper.range(of: "\\b\(item)\\b", options: .regularExpression) != nil else { return }
+
+        let observationID = "\(context.recordId)|\(item)|\(snapshot.pageNumber)"
+        guard seenObservationIDs.insert(observationID).inserted else { return }
+        observations.append(MVDMateItemObservation(
+            id: observationID,
+            item: context.item,
+            drawingPage: context.pageNumber,
+            tablePage: snapshot.pageNumber,
+            documentURL: context.documentURL
+        ))
+    }
+
+    func finish() { isReading = false }
+
+    func clear() {
+        context = nil
+        pagesRead = 0
+        isReading = false
+        observations = []
+        pageTextByNumber = [:]
+        seenObservationIDs = []
+    }
+}
+
 /// Local-only store. Real AA resources are imported later into Application Support;
 /// this fixture is intentionally sanitized and contains no aircraft data.
 final class MVDLocalStore: ObservableObject {
