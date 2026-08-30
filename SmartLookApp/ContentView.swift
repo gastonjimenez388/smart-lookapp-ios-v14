@@ -159,23 +159,31 @@ struct MainShell: View {
         _selectedTab = State(initialValue: ["MECH", "MOC"].contains(role) ? 1 : 0)
     }
 
+    private var isMechanic: Bool {
+        session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "MECH"
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 AppHeader(session: session) { showFleet = true }
                 TabView(selection: $selectedTab) {
-                    DashboardView(session: session, selectedTab: $selectedTab)
-                        .tabItem { Label("Dashboard", systemImage: "square.grid.2x2.fill") }
-                        .tag(0)
+                    if !isMechanic {
+                        DashboardView(session: session, selectedTab: $selectedTab)
+                            .tabItem { Label("Dashboard", systemImage: "square.grid.2x2.fill") }
+                            .tag(0)
+                    }
                     SearchView(session: session, store: store)
                         .tabItem { Label("Search", systemImage: "magnifyingglass") }
                         .tag(1)
-                    TrainingView(session: session, store: store)
-                        .tabItem { Label("Training", systemImage: "brain.head.profile") }
-                        .tag(2)
-                    AuditView(session: session, store: store)
-                        .tabItem { Label("Audit", systemImage: "checklist") }
-                        .tag(3)
+                    if !isMechanic {
+                        TrainingView(session: session, store: store)
+                            .tabItem { Label("Training", systemImage: "brain.head.profile") }
+                            .tag(2)
+                        AuditView(session: session, store: store)
+                            .tabItem { Label("Audit", systemImage: "checklist") }
+                            .tag(3)
+                    }
                 }
             }
             .background(MVDTheme.background.ignoresSafeArea())
