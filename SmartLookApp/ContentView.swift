@@ -947,12 +947,16 @@ private struct MVDDocumentBrowser: View {
     @State private var pageJumpRequest: MVDPageJumpRequest?
     @State private var portalLoginCompleted = false
 
-    /// All manuals use the same two-stage portal flow. The origin establishes
-    /// the site's session first; the exact document route is loaded only in a
-    /// second web view after sign-in.
+    /// All manuals use the same two-stage portal flow. CMM starts from the
+    /// protected document request so PFLogin can create its dynamic flowId;
+    /// other manuals establish the site's origin first. The exact document
+    /// route is loaded only in a second web view after sign-in.
     private var portalAuthenticationURL: URL {
         if target.context.manualType.uppercased().contains("CMM") {
-            return URL(string: "https://pfloginapp.cloud.aa.com/")!
+            // PFLogin creates the valid flowId from the protected Flatirons
+            // application request. Loading the bare PFLogin home or a stale
+            // /loginb2e flowId only shows the welcome page or an error.
+            return target.url
         }
         guard var components = URLComponents(url: target.url, resolvingAgainstBaseURL: false) else {
             return target.url
