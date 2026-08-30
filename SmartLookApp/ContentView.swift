@@ -4,7 +4,6 @@ import Foundation
 import UIKit
 import Vision
 import ImageIO
-import AVFoundation
 import CoreImage
 import WebKit
 
@@ -755,7 +754,6 @@ struct SearchResult: View {
     let position: Int
     let total: Int
     let onNegativeFeedback: () -> Void
-    @State private var isSpeaking = false
     @State private var feedback: Bool?
     @State private var showQualificationStatus = false
     @State private var documentTarget: MVDDocumentTarget?
@@ -815,7 +813,6 @@ struct SearchResult: View {
     }
 
     private func openDocument(_ url: URL, title: String) {
-        MVDLocalSpeech.shared.speakDocumentFound(type: displayedManual, item: payload.item)
         documentTarget = MVDDocumentTarget(title: title, url: url, context: documentContext(for: url))
     }
 
@@ -906,17 +903,6 @@ struct SearchResult: View {
                     Image(systemName: feedback == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                 }.tint(.red)
             }
-            Button {
-                if isSpeaking {
-                    MVDLocalSpeech.shared.stop()
-                    isSpeaking = false
-                } else {
-                    MVDLocalSpeech.shared.speak(payload)
-                    isSpeaking = true
-                }
-            } label: {
-                Label(isSpeaking ? "STOP LOCAL VOICE" : "READ RESULT ALOUD", systemImage: isSpeaking ? "stop.circle" : "speaker.wave.2")
-            }
         }
         .card()
         .sheet(isPresented: $showQualificationStatus) {
@@ -958,7 +944,7 @@ private struct MVDDocumentBrowser: View {
     /// second web view after sign-in.
     private var portalAuthenticationURL: URL {
         if target.context.manualType.uppercased().contains("CMM") {
-            return URL(string: "https://pfloginapp.cloud.aa.com/loginb2e?flowId=hgozfYkqWI")!
+            return URL(string: "https://pfloginapp.cloud.aa.com/")!
         }
         guard var components = URLComponents(url: target.url, resolvingAgainstBaseURL: false) else {
             return target.url
@@ -1747,56 +1733,6 @@ private enum MVDLocalExtraction {
             }
         }
     }
-}
-
-private final class MVDLocalSpeech {
-    static let shared = MVDLocalSpeech()
-    private let synthesizer = AVSpeechSynthesizer()
-    private let phraseLock = NSLock()
-    private var phraseIndex = 0
-
-    /// Mirrors Mate Android's documentFoundPhrase() rotation. The text is kept
-    /// separate from the speech engine so Sherpa-ONNX/Ryan can use the same
-    /// phrases when the local neural voice is installed on iOS.
-    private func documentFoundPhrase(type: String, item: String, firstName: String = "") -> String {
-        let cleanItem = item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "requested item" : item.trimmingCharacters(in: .whitespacesAndNewlines)
-        let document = type.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "document" : type.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "there" : firstName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let phrases = [
-            "I found the \(document) you requested for the \(cleanItem).",
-            "The \(document) for the \(cleanItem) is ready to open.",
-            "I located the \(document) you asked for, \(name).",
-            "Good news, \(name). I found the \(document) for the \(cleanItem).",
-            "The requested \(document) is ready for the \(cleanItem).",
-            "I have the \(document) you requested. It is ready to open.",
-            "All set. I found the \(document) for the \(cleanItem).",
-            "\(name), I tracked down the \(document) you wanted.",
-            "There we go. The \(document) for the \(cleanItem) is ready.",
-            "Your requested \(document) has been found and is ready to open."
-        ]
-        phraseLock.lock()
-        defer { phraseLock.unlock() }
-        let phrase = phrases[phraseIndex % phrases.count]
-        phraseIndex += 1
-        return phrase
-    }
-
-    func speakDocumentFound(type: String, item: String, firstName: String = "") {
-        synthesizer.stopSpeaking(at: .immediate)
-        let utterance = AVSpeechUtterance(string: documentFoundPhrase(type: type, item: item, firstName: firstName))
-        utterance.rate = 0.48
-        synthesizer.speak(utterance)
-    }
-
-    func speak(_ payload: MVDTrainingPayload) {
-        synthesizer.stopSpeaking(at: .immediate)
-        let text = "ATA \(payload.ataChapter). \(payload.partName). EICAS \(payload.eicasMessage). Fault code \(payload.faultCode)."
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.rate = 0.48
-        synthesizer.speak(utterance)
-    }
-
-    func stop() { synthesizer.stopSpeaking(at: .immediate) }
 }
 
 // MARK: - Live Qualification Status
