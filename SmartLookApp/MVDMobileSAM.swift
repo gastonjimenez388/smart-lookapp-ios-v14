@@ -1,10 +1,146 @@
 import Foundation
 import UIKit
+import CoreGraphics
 import onnxruntime_objc
 
-/// MobileSAM promptable segmenter. This is the iOS counterpart of Android's
-/// SmartSegmentEngine: one positive tap is sent to the encoder/decoder pair,
-/// and only the selected mask instance is rendered on a black background.
+// MARK: - Android extraction data types ported to Swift
+
+/// Equivalent of Android's TouchPoint.kt. Coordinates are pixels in the
+/// normalized, top-left-origin working bitmap.
+struct MVDTouchPoint {
+    let x: Float
+    let y: Float
+}
+
+/// Equivalent of Android's SegmentResult.kt.
+struct MVDSegmentResult {
+    let maskImage: UIImage
+    let extractedImage: UIImage
+    let boundingLeft: Int
+    let boundingTop: Int
+    let boundingRight: Int
+    let boundingBottom: Int
+
+    var width: Int { boundingRight - boundingLeft }
+    var height: Int { boundingBottom - boundingTop }
+    var centerX: Int { boundingLeft + width / 2 }
+    var centerY: Int { boundingTop + height / 2 }
+}
+
+/// iOS equivalent of BitmapUtils.kt. PhotosPicker and UIImage already provide
+/// the URI-to-bitmap step on iOS; these helpers keep the raster orientation and
+/// working-size rules explicit for the segmentation pipeline.
+enum MVDBitmapUtils {
+    static func image(from data: Data) -> UIImage? {
+        UIImage(data: data)
+    }
+
+    static func normalized(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up || image.scale != 1 else { return image }
+        let targetSize = CGSize(
+            width: max(image.size.width * image.scale, 1),
+            height: max(image.size.height * image.scale, 1)
+        )
+        var format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+
+    static func downsampled(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        guard let cgImage = image.cgImage else { return image }
+        let pixelWidth = CGFloat(cgImage.width)
+        let pixelHeight = CGFloat(cgImage.height)
+        let longestSide = max(pixelWidth, pixelHeight)
+        guard longestSide > maxDimension else { return image }
+
+        let factor = maxDimension / longestSide
+        let targetSize = CGSize(
+            width: max(1, floor(pixelWidth * factor)),
+            height: max(1, floor(pixelHeight * factor))
+        )
+        var format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+
+    /// Returns RGBA bytes in the same top-left, row-major order as Android's
+    /// Bitmap.getPixels(). This is the single raster boundary used by both the
+    /// encoder tensor and the extracted output.
+    static func rgbaPixels(_ image: CGImage) -> [UInt8]? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(
+                  data: nil,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: width * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ),
+              let data = context.data else { return nil }
+
+        // CGContext storage is bottom-up. Flip the destination coordinate
+        // system once so byte row zero is the visual top row, matching Android.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let pointer = data.assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
+    }
+
+    static func imageFromRGBA(_ bytes: [UInt8], width: Int, height: Int) -> UIImage? {
+        guard width > 0, height > 0, bytes.count >= width * height * 4,
+              let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let image = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: width * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: false,
+                  intent: .defaultIntent
+              ) else { return nil }
+        return UIImage(cgImage: image, scale: 1, orientation: .up)
+    }
+}
+
+/// Equivalent of BitmapTensorConverter.kt: RGB planar floats, normalized to
+/// 0...1, with the same [1, 3, H, W] layout used by MobileSAM on Android.
+enum MVDBitmapTensorConverter {
+    static func bitmapToFloatArray(_ image: UIImage) -> [Float]? {
+        guard let cgImage = image.cgImage,
+              let pixels = MVDBitmapUtils.rgbaPixels(cgImage) else { return nil }
+
+        let planeSize = cgImage.width * cgImage.height
+        var values = Array(repeating: Float(0), count: 3 * planeSize)
+        for index in 0..<planeSize {
+            let pixel = index * 4
+            values[index] = Float(pixels[pixel]) / 255
+            values[planeSize + index] = Float(pixels[pixel + 1]) / 255
+            values[2 * planeSize + index] = Float(pixels[pixel + 2]) / 255
+        }
+        return values
+    }
+}
+
+// MARK: - Android SmartSegmentEngine port
+
+/// MobileSAM promptable segmenter. The data flow mirrors Android's
+/// SmartSegmentEngine.kt: reset -> preprocess -> point prompt -> encoder ->
+/// decoder -> thresholded mask -> source-space bounding box -> masked crop.
 final class MVDMobileSAM {
     static let shared = MVDMobileSAM()
 
@@ -15,6 +151,13 @@ final class MVDMobileSAM {
 
     private let inputSize = 1024
     private let threshold: Float = 0.1
+
+    private var imageEmbeddings: ORTValue?
+    private var previousMask: ORTValue?
+    private var positivePoints: [MVDTouchPoint] = []
+    private var negativePoints: [MVDTouchPoint] = []
+    private var currentPrep: Prep?
+    private var sourceImage: CGImage?
 
     private init() {
         do {
@@ -31,115 +174,76 @@ final class MVDMobileSAM {
                 modelPath: Self.modelPath(name: "mobile_sam"),
                 sessionOptions: options
             )
+            print("MobileSAM encoder and decoder loaded")
         } catch {
-            print("MobileSAM load error: \(error.localizedDescription)")
+            print("MobileSAM load error: (error.localizedDescription)")
         }
     }
 
+    /// Existing iOS UI entry point. The normalized point is converted once to
+    /// the same pixel-space TouchPoint that Android sends to the engine.
     func extract(_ image: UIImage, normalizedPoint: CGPoint) -> UIImage? {
+        let normalized = image.normalizedForVision()
+        let source = normalized.downsampled(maxDimension: CGFloat(inputSize))
+        guard let cgImage = source.cgImage else { return nil }
+        let x = min(max(normalizedPoint.x, 0), 1) * CGFloat(cgImage.width)
+        let y = min(max(normalizedPoint.y, 0), 1) * CGFloat(cgImage.height)
+        let point = MVDTouchPoint(x: Float(x), y: Float(y))
+        return startSegmentation(source: source, touchPoint: point)?.extractedImage
+    }
+
+    /// Direct pixel-space equivalent of Android's startSegmentation().
+    func startSegmentation(source: UIImage, touchPoint: MVDTouchPoint) -> MVDSegmentResult? {
         lock.lock()
         defer { lock.unlock() }
-        // Keep the environment retained for the lifetime of both sessions. The
-        // ORTValue tensors themselves do not need the environment as an argument.
-        guard environment != nil, let encoder, let decoder else { return nil }
-        // iPad photos can be 12 MP or larger. Keep the UI's original image
-        // untouched, but cap the segmentation working copy so repeated taps
-        // do not make the iPad terminate the app under memory pressure.
-        let source = image.downsampled(maxDimension: 1024).normalizedForVision()
-        guard let sourceCGImage = source.cgImage else { return nil }
-        let prep = preprocess(source, inputSize: inputSize)
+        resetLocked()
 
-        do {
-            let encoderInput = try makeTensor(
-                values: prep.channelValues,
-                shape: [1, 3, inputSize, inputSize]
-            )
-            let encoderOutputNames = try encoder.outputNames()
-            let encoderOutputs = try encoder.run(
-                withInputs: ["image": encoderInput],
-                outputNames: Set(encoderOutputNames),
-                runOptions: nil
-            )
-            guard let encoderOutputName = encoderOutputNames.sorted().first(where: { $0.lowercased().contains("embedding") }) ?? encoderOutputNames.sorted().first,
-                  let embedding = encoderOutputs[encoderOutputName] else { return nil }
+        guard environment != nil, encoder != nil, decoder != nil else { return nil }
+        let normalized = source.normalizedForVision()
+        let working = normalized.downsampled(maxDimension: CGFloat(inputSize))
+        guard let sourceCGImage = working.cgImage else { return nil }
 
-            // The UI reports UIKit top-left coordinates. The Core Graphics
-            // raster used by this ONNX path is rotated 180° relative to that
-            // display coordinate system, so compensate once at the model
-            // boundary. This keeps the positive point aligned with Android's
-            // Bitmap point-prompt without changing the displayed image.
-            let modelNormalizedPoint = CGPoint(
-                x: 1 - min(max(normalizedPoint.x, 0), 1),
-                y: 1 - min(max(normalizedPoint.y, 0), 1)
-            )
-            let modelX = min(max(modelNormalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
-            let modelY = min(max(modelNormalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+        sourceImage = sourceCGImage
+        currentPrep = preprocess(sourceCGImage)
+        guard let prep = currentPrep else { return nil }
 
-            let pointCoords = try makeTensor(
-                values: [Float(modelX), Float(modelY)],
-                shape: [1, 1, 2]
-            )
-            let pointLabels = try makeTensor(
-                values: [1],
-                shape: [1, 1]
-            )
-            let maskInput = try makeTensor(
-                values: Array(repeating: 0, count: 256 * 256),
-                shape: [1, 1, 256, 256]
-            )
-            let hasMaskInput = try makeTensor(
-                values: [0],
-                shape: [1]
-            )
-            let originalSize = try makeTensor(
-                values: [Float(inputSize), Float(inputSize)],
-                shape: [2]
-            )
+        let modelX = min(max(CGFloat(touchPoint.x) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
+        let modelY = min(max(CGFloat(touchPoint.y) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+        positivePoints.append(MVDTouchPoint(x: Float(modelX), y: Float(modelY)))
 
-            let decoderOutputNames = try decoder.outputNames()
-            let decoderOutputs = try decoder.run(
-                withInputs: [
-                    "image_embeddings": embedding,
-                    "point_coords": pointCoords,
-                    "point_labels": pointLabels,
-                    "mask_input": maskInput,
-                    "has_mask_input": hasMaskInput,
-                    "orig_im_size": originalSize
-                ],
-                outputNames: Set(decoderOutputNames),
-                runOptions: nil
-            )
-            guard let maskOutputName = decoderOutputNames.sorted().first(where: { name in
-                guard let value = decoderOutputs[name], let shape = try? value.tensorTypeAndShapeInfo().shape.map({ $0.intValue }) else { return false }
-                return shape.count >= 3 && (shape.last ?? 0) >= 32 && (shape.dropLast().last ?? 0) >= 32
-            }) ?? decoderOutputNames.sorted().first,
-                  let maskValue = decoderOutputs[maskOutputName] else { return nil }
-            let maskData = try maskValue.tensorData()
-            let maskInfo = try maskValue.tensorTypeAndShapeInfo()
-            let maskShape = maskInfo.shape.map { $0.intValue }
-            guard maskShape.count >= 2 else { return nil }
-            let maskHeight = maskShape[maskShape.count - 2]
-            let maskWidth = maskShape[maskShape.count - 1]
-            guard maskWidth > 0,
-                  maskHeight > 0 else { return nil }
-            let maskPointer = maskData.bytes.assumingMemoryBound(to: Float.self)
-            let maskValues = [Float](UnsafeBufferPointer<Float>(
-                start: maskPointer,
-                count: maskData.length / MemoryLayout<Float>.size
-            ))
-            guard maskValues.count >= maskWidth * maskHeight else { return nil }
-            return render(
-                maskValues: maskValues,
-                maskWidth: maskWidth,
-                maskHeight: maskHeight,
-                source: sourceCGImage,
-                prep: prep,
-                normalizedPoint: modelNormalizedPoint
-            )
-        } catch {
-            print("MobileSAM inference error: \(error.localizedDescription)")
-            return nil
-        }
+        guard let embeddings = runEncoder(prep: prep) else { return nil }
+        imageEmbeddings = embeddings
+        return runDecoder(usePreviousMask: false)
+    }
+
+    /// Direct pixel-space equivalent of Android's addPoint(). It is retained
+    /// for future multi-point training even though the current iOS sheet uses
+    /// one positive point per extracted image.
+    func addPoint(touchPoint: MVDTouchPoint, isPositive: Bool = true) -> MVDSegmentResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let prep = currentPrep, imageEmbeddings != nil else { return nil }
+
+        let modelX = min(max(CGFloat(touchPoint.x) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
+        let modelY = min(max(CGFloat(touchPoint.y) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+        let point = MVDTouchPoint(x: Float(modelX), y: Float(modelY))
+        if isPositive { positivePoints.append(point) } else { negativePoints.append(point) }
+        return runDecoder(usePreviousMask: true)
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        resetLocked()
+    }
+
+    private func resetLocked() {
+        imageEmbeddings = nil
+        previousMask = nil
+        positivePoints.removeAll(keepingCapacity: true)
+        negativePoints.removeAll(keepingCapacity: true)
+        currentPrep = nil
+        sourceImage = nil
     }
 
     private static func modelPath(name: String) -> String {
@@ -147,160 +251,253 @@ final class MVDMobileSAM {
     }
 
     private struct Prep {
+        let bitmap: CGImage
         let channelValues: [Float]
         let scale: CGFloat
         let offsetX: Int
         let offsetY: Int
     }
 
-    private func preprocess(_ image: UIImage, inputSize: Int) -> Prep {
-        let cgImage = image.cgImage!
+    /// Same aspect-fit resize and centered black padding as Android.
+    private func preprocess(_ bitmap: CGImage) -> Prep? {
         let scale = min(
-            CGFloat(inputSize) / CGFloat(cgImage.width),
-            CGFloat(inputSize) / CGFloat(cgImage.height)
+            CGFloat(inputSize) / CGFloat(bitmap.width),
+            CGFloat(inputSize) / CGFloat(bitmap.height)
         )
-        let resizedWidth = max(1, Int(CGFloat(cgImage.width) * scale))
-        let resizedHeight = max(1, Int(CGFloat(cgImage.height) * scale))
-        let offsetX = (inputSize - resizedWidth) / 2
-        let offsetY = (inputSize - resizedHeight) / 2
+        let newWidth = max(1, Int(CGFloat(bitmap.width) * scale))
+        let newHeight = max(1, Int(CGFloat(bitmap.height) * scale))
+        let offsetX = (inputSize - newWidth) / 2
+        let offsetY = (inputSize - newHeight) / 2
 
-        let format = UIGraphicsImageRendererFormat()
+        var format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: inputSize, height: inputSize), format: format)
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(
+            size: CGSize(width: inputSize, height: inputSize),
+            format: format
+        )
         let padded = renderer.image { context in
             UIColor.black.setFill()
             context.fill(CGRect(x: 0, y: 0, width: inputSize, height: inputSize))
-            image.draw(in: CGRect(x: offsetX, y: offsetY, width: resizedWidth, height: resizedHeight))
+            UIImage(cgImage: bitmap, scale: 1, orientation: .up).draw(
+                in: CGRect(x: offsetX, y: offsetY, width: newWidth, height: newHeight)
+            )
         }
         guard let paddedCGImage = padded.cgImage,
-              let bitmap = rgbaBitmap(paddedCGImage, width: inputSize, height: inputSize) else {
-            return Prep(channelValues: Array(repeating: 0, count: 3 * inputSize * inputSize), scale: scale, offsetX: offsetX, offsetY: offsetY)
+              let channelValues = MVDBitmapTensorConverter.bitmapToFloatArray(padded) else {
+            return nil
         }
-        let planeSize = inputSize * inputSize
-        var values = Array(repeating: Float(0), count: planeSize * 3)
-        for index in 0..<planeSize {
-            let pixel = index * 4
-            values[index] = Float(bitmap[pixel]) / 255
-            values[planeSize + index] = Float(bitmap[pixel + 1]) / 255
-            values[2 * planeSize + index] = Float(bitmap[pixel + 2]) / 255
-        }
-        return Prep(channelValues: values, scale: scale, offsetX: offsetX, offsetY: offsetY)
+        return Prep(
+            bitmap: paddedCGImage,
+            channelValues: channelValues,
+            scale: scale,
+            offsetX: offsetX,
+            offsetY: offsetY
+        )
     }
 
-    private func render(
+    private func runEncoder(prep: Prep) -> ORTValue? {
+        guard let encoder else { return nil }
+        do {
+            let input = try makeTensor(
+                values: prep.channelValues,
+                shape: [1, 3, inputSize, inputSize]
+            )
+            let names = try encoder.outputNames()
+            let outputs = try encoder.run(
+                withInputs: ["image": input],
+                outputNames: Set(names),
+                runOptions: nil
+            )
+            let name = names.sorted().first(where: { $0.lowercased().contains("embedding") }) ?? names.sorted().first
+            guard let name else { return nil }
+            return outputs[name]
+        } catch {
+            print("MobileSAM encoder error: (error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private func runDecoder(usePreviousMask: Bool) -> MVDSegmentResult? {
+        guard let decoder, let embeddings = imageEmbeddings,
+              let prep = currentPrep else { return nil }
+
+        let allPoints = positivePoints + negativePoints
+        let coordinates = allPoints.flatMap { [ $0.x, $0.y ] }
+        let labels = Array(repeating: Float(1), count: positivePoints.count)
+            + Array(repeating: Float(-1), count: negativePoints.count)
+
+        do {
+            let pointCoords = try makeTensor(
+                values: coordinates,
+                shape: [1, allPoints.count, 2]
+            )
+            let pointLabels = try makeTensor(
+                values: labels,
+                shape: [1, allPoints.count]
+            )
+            let maskInput: ORTValue
+            if usePreviousMask, let previousMask {
+                maskInput = previousMask
+            } else {
+                maskInput = try makeTensor(
+                    values: Array(repeating: Float(0), count: 256 * 256),
+                    shape: [1, 1, 256, 256]
+                )
+            }
+            let hasMaskInput = try makeTensor(
+                values: [usePreviousMask ? Float(1) : Float(0)],
+                shape: [1]
+            )
+            let originalSize = try makeTensor(
+                values: [Float(inputSize), Float(inputSize)],
+                shape: [2]
+            )
+
+            let names = try decoder.outputNames()
+            let outputs = try decoder.run(
+                withInputs: [
+                    "image_embeddings": embeddings,
+                    "point_coords": pointCoords,
+                    "point_labels": pointLabels,
+                    "mask_input": maskInput,
+                    "has_mask_input": hasMaskInput,
+                    "orig_im_size": originalSize
+                ],
+                outputNames: Set(names),
+                runOptions: nil
+            )
+            guard let maskName = names.sorted().first(where: { name in
+                guard let value = outputs[name],
+                      let shape = try? value.tensorTypeAndShapeInfo().shape.map({ $0.intValue }) else { return false }
+                return shape.count >= 2 && (shape.last ?? 0) >= 32 && (shape[shape.count - 2] >= 32)
+            }) ?? names.sorted().first,
+                  let maskValue = outputs[maskName] else { return nil }
+
+            previousMask = maskValue
+            let data = try maskValue.tensorData()
+            let shape = try maskValue.tensorTypeAndShapeInfo().shape.map { $0.intValue }
+            guard shape.count >= 2 else { return nil }
+            let maskHeight = shape[shape.count - 2]
+            let maskWidth = shape[shape.count - 1]
+            guard maskWidth > 0, maskHeight > 0 else { return nil }
+            let pointer = data.bytes.assumingMemoryBound(to: Float.self)
+            let values = Array(UnsafeBufferPointer<Float>(
+                start: pointer,
+                count: data.length / MemoryLayout<Float>.size
+            ))
+            guard values.count >= maskWidth * maskHeight else { return nil }
+            return buildSegmentResult(
+                maskValues: values,
+                maskWidth: maskWidth,
+                maskHeight: maskHeight,
+                prep: prep
+            )
+        } catch {
+            print("MobileSAM decoder error: (error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Direct port of SmartSegmentEngine.buildSegmentResult(). It deliberately
+    /// uses the complete thresholded decoder mask, with no heuristic nearby
+    /// component selection that could override the user's point prompt.
+    private func buildSegmentResult(
         maskValues: [Float],
         maskWidth: Int,
         maskHeight: Int,
-        source: CGImage,
-        prep: Prep,
-        normalizedPoint: CGPoint
-    ) -> UIImage? {
-        let width = source.width
-        let height = source.height
-        guard !maskValues.isEmpty, let sourcePixels = rgbaBitmap(source, width: width, height: height) else { return nil }
-        guard maskValues.count >= maskWidth * maskHeight else { return nil }
+        prep: Prep
+    ) -> MVDSegmentResult? {
+        guard let source = sourceImage,
+              let sourcePixels = MVDBitmapUtils.rgbaPixels(source) else { return nil }
+        let sourceWidth = source.width
+        let sourceHeight = source.height
 
-        func maskValue(x: Int, y: Int) -> Float {
+        func maskValue(_ x: Int, _ y: Int) -> Float {
             maskValues[y * maskWidth + x]
         }
-        func maskCoordinate(x: Int, y: Int) -> (Int, Int) {
-            let modelX = CGFloat(x) * prep.scale + CGFloat(prep.offsetX)
-            let modelY = CGFloat(y) * prep.scale + CGFloat(prep.offsetY)
-            return (
-                min(max(Int(modelX / CGFloat(inputSize) * CGFloat(maskWidth)), 0), maskWidth - 1),
-                min(max(Int(modelY / CGFloat(inputSize) * CGFloat(maskHeight)), 0), maskHeight - 1)
-            )
-        }
 
-        // MobileSAM can return a mask containing nearby objects. Keep only the
-        // connected component containing (or nearest to) the user's tap.
-        let tapModelX = min(max(normalizedPoint.x * CGFloat(source.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
-        let tapModelY = min(max(normalizedPoint.y * CGFloat(source.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
-        let tapX = min(max(Int(tapModelX / CGFloat(inputSize) * CGFloat(maskWidth)), 0), maskWidth - 1)
-        let tapY = min(max(Int(tapModelY / CGFloat(inputSize) * CGFloat(maskHeight)), 0), maskHeight - 1)
-        var seed: (Int, Int)?
-        // Android sends the exact tap to MobileSAM. A wide fallback radius here
-        // could jump to a nearby mask (for example a recline actuator beside a
-        // roller), so keep only a tiny anti-aliasing tolerance.
-        for radius in 0...3 where seed == nil {
-            for dy in -radius...radius where seed == nil {
-                for dx in -radius...radius {
-                    let x = tapX + dx, y = tapY + dy
-                    guard x >= 0, x < maskWidth, y >= 0, y < maskHeight else { continue }
-                    if maskValue(x: x, y: y) > threshold { seed = (x, y); break }
-                }
-            }
-        }
-        guard let seed else { return nil }
-        var selectedMask = Array(repeating: false, count: maskWidth * maskHeight)
-        var queue = [seed]
-        selectedMask[seed.1 * maskWidth + seed.0] = true
-        var cursor = 0
-        while cursor < queue.count {
-            let (x, y) = queue[cursor]; cursor += 1
-            for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
-                guard nx >= 0, nx < maskWidth, ny >= 0, ny < maskHeight else { continue }
-                let index = ny * maskWidth + nx
-                guard !selectedMask[index], maskValue(x: nx, y: ny) > threshold else { continue }
-                selectedMask[index] = true
-                queue.append((nx, ny))
-            }
-        }
-
-        var minX = width
-        var minY = height
+        var minX = maskWidth
+        var minY = maskHeight
         var maxX = 0
         var maxY = 0
-        for y in 0..<height {
-            for x in 0..<width {
-                let (mx, my) = maskCoordinate(x: x, y: y)
-                if selectedMask[my * maskWidth + mx] {
-                    minX = min(minX, x)
-                    minY = min(minY, y)
-                    maxX = max(maxX, x)
-                    maxY = max(maxY, y)
-                }
+        for y in 0..<maskHeight {
+            for x in 0..<maskWidth where maskValue(x, y) > threshold {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
             }
         }
         guard minX < maxX, minY < maxY else { return nil }
 
-        let outputWidth = maxX - minX + 1
-        let outputHeight = maxY - minY + 1
-        var output = Array(repeating: UInt8(0), count: outputWidth * outputHeight * 4)
-        for y in 0..<outputHeight {
-            for x in 0..<outputWidth {
-                let sourceX = minX + x
-                let sourceY = minY + y
-                let (mx, my) = maskCoordinate(x: sourceX, y: sourceY)
-                let destination = (y * outputWidth + x) * 4
-                if maskValue(x: mx, y: my) > threshold {
-                    let sourceIndex = (sourceY * width + sourceX) * 4
-                    output[destination] = sourcePixels[sourceIndex]
-                    output[destination + 1] = sourcePixels[sourceIndex + 1]
-                    output[destination + 2] = sourcePixels[sourceIndex + 2]
-                    output[destination + 3] = 255
-                } else {
-                    output[destination] = 0
-                    output[destination + 1] = 0
-                    output[destination + 2] = 0
-                    output[destination + 3] = 255
+        func maskToOriginal(_ maskX: Int, _ maskY: Int) -> (Int, Int) {
+            let originalX = Int((CGFloat(maskX - prep.offsetX) / prep.scale))
+                .clamped(to: 0...(sourceWidth - 1))
+            let originalY = Int((CGFloat(maskY - prep.offsetY) / prep.scale))
+                .clamped(to: 0...(sourceHeight - 1))
+            return (originalX, originalY)
+        }
+
+        let (originalLeft, originalTop) = maskToOriginal(minX, minY)
+        let (originalRight, originalBottom) = maskToOriginal(maxX, maxY)
+        let cropWidth = max(1, originalRight - originalLeft)
+        let cropHeight = max(1, originalBottom - originalTop)
+
+        // Android's mask preview: transparent everywhere, cyan where the
+        // thresholded mask maps back to source pixels.
+        var maskBytes = Array(repeating: UInt8(0), count: sourceWidth * sourceHeight * 4)
+        for y in 0..<maskHeight {
+            for x in 0..<maskWidth where maskValue(x, y) > threshold {
+                let (originalX, originalY) = maskToOriginal(x, y)
+                let index = (originalY * sourceWidth + originalX) * 4
+                maskBytes[index] = 0
+                maskBytes[index + 1] = 180
+                maskBytes[index + 2] = 255
+                maskBytes[index + 3] = 160
+            }
+        }
+        guard let maskImage = MVDBitmapUtils.imageFromRGBA(
+            maskBytes,
+            width: sourceWidth,
+            height: sourceHeight
+        ) else { return nil }
+
+        // Android obtains this exact crop from getPixels(), then writes
+        // transparent pixels outside the thresholded mask.
+        var extractedBytes = Array(repeating: UInt8(0), count: cropWidth * cropHeight * 4)
+        for y in 0..<cropHeight {
+            for x in 0..<cropWidth {
+                let sourceX = originalLeft + x
+                let sourceY = originalTop + y
+                let modelX = Int(CGFloat(sourceX) * prep.scale + CGFloat(prep.offsetX))
+                    .clamped(to: 0...(maskWidth - 1))
+                let modelY = Int(CGFloat(sourceY) * prep.scale + CGFloat(prep.offsetY))
+                    .clamped(to: 0...(maskHeight - 1))
+                let destination = (y * cropWidth + x) * 4
+                if maskValue(modelX, modelY) > threshold {
+                    let sourceIndex = (sourceY * sourceWidth + sourceX) * 4
+                    extractedBytes[destination] = sourcePixels[sourceIndex]
+                    extractedBytes[destination + 1] = sourcePixels[sourceIndex + 1]
+                    extractedBytes[destination + 2] = sourcePixels[sourceIndex + 2]
+                    extractedBytes[destination + 3] = 255
                 }
             }
         }
-        guard let context = CGContext(
-            data: nil,
-            width: outputWidth,
-            height: outputHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: outputWidth * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let destination = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        for index in output.indices {
-            destination[index] = output[index]
-        }
-        guard let result = context.makeImage() else { return nil }
-        return UIImage(cgImage: result, scale: 1, orientation: .up)
+        guard let extractedImage = MVDBitmapUtils.imageFromRGBA(
+            extractedBytes,
+            width: cropWidth,
+            height: cropHeight
+        ) else { return nil }
+
+        return MVDSegmentResult(
+            maskImage: maskImage,
+            extractedImage: extractedImage,
+            boundingLeft: originalLeft,
+            boundingTop: originalTop,
+            boundingRight: originalRight,
+            boundingBottom: originalBottom
+        )
     }
 
     private func makeTensor(values: [Float], shape: [Int]) throws -> ORTValue {
@@ -313,56 +510,13 @@ final class MVDMobileSAM {
             shape: shape.map { NSNumber(value: $0) }
         )
     }
-
-    private func rgbaBitmap(_ image: CGImage, width: Int, height: Int) -> [UInt8]? {
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let data = context.data else { return nil }
-        // Match UIKit's top-left image coordinates with the row order used by
-        // the Android Bitmap path. Without this transform, off-centre taps on
-        // portrait photos can be mirrored vertically before MobileSAM sees them.
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let pointer = data.assumingMemoryBound(to: UInt8.self)
-        return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
-    }
 }
 
-
-
-// MARK: - Image preparation helpers
-// These helpers are kept beside MobileSAM so the iOS inference path can use
-// the same orientation and maximum working bitmap size as Android v12.3.
 private extension UIImage {
-    func downsampled(maxDimension: CGFloat) -> UIImage {
-        let pixelWidth = max(size.width * scale, 1)
-        let pixelHeight = max(size.height * scale, 1)
-        let longestSide = max(pixelWidth, pixelHeight)
-        guard longestSide > maxDimension else { return self }
-
-        let factor = maxDimension / longestSide
-        let targetSize = CGSize(
-            width: max(1, floor(pixelWidth * factor)),
-            height: max(1, floor(pixelHeight * factor))
-        )
-        var format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-            draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-    }
-
+    /// UIKit orientation normalization equivalent to Android's physical
+    /// Bitmap orientation before it enters SmartSegmentEngine.
     func normalizedForVision() -> UIImage {
         guard imageOrientation != .up || scale != 1 else { return self }
-
         let targetSize = CGSize(
             width: max(size.width * scale, 1),
             height: max(size.height * scale, 1)
@@ -373,5 +527,32 @@ private extension UIImage {
         return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
             draw(in: CGRect(origin: .zero, size: targetSize))
         }
+    }
+
+    func downsampled(maxDimension: CGFloat) -> UIImage {
+        let normalized = normalizedForVision()
+        guard let cgImage = normalized.cgImage else { return normalized }
+        let pixelWidth = CGFloat(cgImage.width)
+        let pixelHeight = CGFloat(cgImage.height)
+        let longestSide = max(pixelWidth, pixelHeight)
+        guard longestSide > maxDimension else { return normalized }
+
+        let factor = maxDimension / longestSide
+        let targetSize = CGSize(
+            width: max(1, floor(pixelWidth * factor)),
+            height: max(1, floor(pixelHeight * factor))
+        )
+        var format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            normalized.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+}
+
+private extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
+        min(max(self, range.lowerBound), range.upperBound)
     }
 }
