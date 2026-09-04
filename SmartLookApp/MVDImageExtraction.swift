@@ -50,18 +50,18 @@ enum MVDTouchImageExtractor {
 
         let width = max(CGFloat(cgImage.width - 1), 1)
         let height = max(CGFloat(cgImage.height - 1), 1)
-        let normalizedPoint = CGPoint(
-            x: pixelPoint.x.clamped(to: 0...width) / width,
-            y: pixelPoint.y.clamped(to: 0...height) / height
+        let exactPixelPoint = CGPoint(
+            x: pixelPoint.x.clamped(to: 0...width),
+            y: pixelPoint.y.clamped(to: 0...height)
         )
 
-        // Use the same promptable Mobile-SAM encoder/decoder as Android v12.2.
-        // The normalized point comes from the exact displayed-image geometry.
+        // Match Android's SmartSegmentEngine.startSegmentation(source, touchX, touchY):
+        // pass the pixel coordinate directly, without a second normalized transform.
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let isolated = MVDMobileSAM.shared.extract(
                     source,
-                    normalizedPoint: normalizedPoint
+                    pixelPoint: exactPixelPoint
                 )
                 continuation.resume(returning: isolated)
             }
