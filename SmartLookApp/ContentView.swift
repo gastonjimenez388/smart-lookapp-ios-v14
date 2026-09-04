@@ -4,14 +4,34 @@ import Foundation
 import UIKit
 import Vision
 import ImageIO
-import CoreImage
-import WebKit
+import AVFoundation
 
 // MARK: - Sanitized MVD session
 
-typealias MVDSampleAircraft = MVDFleetAircraft
+struct MVDSampleAircraft: Identifiable {
+    let id = UUID()
+    let nose: String
+    let model: String
+    let customer: String
+}
 
-private var sampleFleet: [MVDSampleAircraft] { MVDLocalFleetCatalog.load() }
+private let sampleFleet = [
+    MVDSampleAircraft(nose: "7LA", model: "B777-300", customer: "AA"),
+    MVDSampleAircraft(nose: "7LB", model: "B777-300", customer: "AA"),
+    MVDSampleAircraft(nose: "7AA", model: "B777-200", customer: "AA"),
+    MVDSampleAircraft(nose: "7AS", model: "B777-200", customer: "AA"),
+    MVDSampleAircraft(nose: "7AJ", model: "B777-200", customer: "AA"),
+    MVDSampleAircraft(nose: "2001", model: "B777-200", customer: "UA")
+] + [
+    "7AD", "7AE", "7AM", "AN", "AS", "AV", "7AN", "7AV", "7BD", "7BG",
+    "7BK", "7BL", "7BN", "7BR", "7BS", "7BU", "7BV", "7BW", "7BY", "7CC",
+    "7AB", "7AC", "7AF", "7AG", "7AH", "7AK", "7AL", "7AP", "7AR", "7AT",
+    "7AU", "7AW", "7AX", "7AY", "7BA", "7BB", "7BC", "7BE", "7BF", "7BH",
+    "7BJ", "7BM", "7BP", "7BT", "BX", "7BX", "7CA", "7CB"
+].map { MVDSampleAircraft(nose: $0, model: "B777-200", customer: "AA") } + [
+    "7LC", "7LD", "7LE", "7LF", "7LG", "7LH", "7LJ", "7LK", "7LL", "7LM",
+    "7LN", "7LP", "7LR", "7LS", "7LT", "7LU", "7LV", "7LW"
+].map { MVDSampleAircraft(nose: $0, model: "B777-300", customer: "AA") }
 
 struct MVDSession {
     var employeeID = "224170"
@@ -19,30 +39,6 @@ struct MVDSession {
     var role = "MOC"
     var nose = "7LA"
     var aircraft: MVDSampleAircraft? { sampleFleet.first { $0.nose == nose } }
-}
-
-private struct MVDLogo: View {
-    private var logoImage: UIImage? {
-        guard let url = Bundle.main.url(forResource: "SmartLookAppLogo", withExtension: "png") else { return nil }
-        return UIImage(contentsOfFile: url.path)
-    }
-
-    var body: some View {
-        Group {
-            if let logoImage {
-                Image(uiImage: logoImage)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                Image(systemName: "airplane.circle.fill")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.blue)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.18)))
-    }
 }
 
 struct ContentView: View {
@@ -75,9 +71,10 @@ struct LoginView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                MVDLogo()
-                    .frame(width: 170, height: 170)
-                    .padding(.top, 18)
+                Image(systemName: "airplane.circle.fill")
+                    .font(.system(size: 82))
+                    .foregroundStyle(.blue)
+                    .padding(.top, 28)
 
                 Text("Smart Lookapp")
                     .font(.system(size: 30, weight: .heavy))
@@ -121,15 +118,11 @@ struct LoginView: View {
                             error = "Complete Employee ID, Nose Number, Station and Password."
                             return
                         }
-                        guard let auth = MVDLocalAuth.authenticate(employeeID: employeeID, password: password) else {
-                            error = "Authentication failed for this MVD demo account."
-                            return
-                        }
                         guard sampleFleet.contains(where: { $0.nose == cleanNose }) else {
-                            error = "Nose not found in the local MVD fleet."
+                            error = "Nose not found in the sanitized MVD fleet."
                             return
                         }
-                        onLogin(MVDSession(employeeID: employeeID.trimmingCharacters(in: .whitespacesAndNewlines), station: station, role: auth.role.rawValue, nose: cleanNose))
+                        onLogin(MVDSession(employeeID: employeeID, station: station, role: "MOC", nose: cleanNose))
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -141,7 +134,7 @@ struct LoginView: View {
             }
             .padding(22)
         }
-        .background(MVDTheme.background.ignoresSafeArea())
+        .background(Color(red: 0.05, green: 0.07, blue: 0.09).ignoresSafeArea())
     }
 }
 
@@ -153,40 +146,25 @@ struct MainShell: View {
     @State private var selectedTab = 0
     @State private var showFleet = false
 
-    init(session: MVDSession) {
-        _session = State(initialValue: session)
-        let role = session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        _selectedTab = State(initialValue: ["MECH", "MOC"].contains(role) ? 1 : 0)
-    }
-
-    private var isMechanic: Bool {
-        session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "MECH"
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 AppHeader(session: session) { showFleet = true }
                 TabView(selection: $selectedTab) {
-                    if !isMechanic {
-                        DashboardView(session: session, selectedTab: $selectedTab)
-                            .tabItem { Label("Dashboard", systemImage: "square.grid.2x2.fill") }
-                            .tag(0)
-                    }
+                    DashboardView(session: session, selectedTab: $selectedTab)
+                        .tabItem { Label("Dashboard", systemImage: "square.grid.2x2.fill") }
+                        .tag(0)
                     SearchView(session: session, store: store)
                         .tabItem { Label("Search", systemImage: "magnifyingglass") }
                         .tag(1)
-                    if !isMechanic {
-                        TrainingView(session: session, store: store)
-                            .tabItem { Label("Training", systemImage: "brain.head.profile") }
-                            .tag(2)
-                        AuditView(session: session, store: store)
-                            .tabItem { Label("Audit", systemImage: "checklist") }
-                            .tag(3)
-                    }
+                    TrainingView(session: session, store: store)
+                        .tabItem { Label("Training", systemImage: "brain.head.profile") }
+                        .tag(2)
+                    AuditView(session: session, store: store)
+                        .tabItem { Label("Audit", systemImage: "checklist") }
+                        .tag(3)
                 }
             }
-            .background(MVDTheme.background.ignoresSafeArea())
             .sheet(isPresented: $showFleet) {
                 FleetSelector(session: session) { chosen in
                     session.nose = chosen.nose
@@ -194,12 +172,6 @@ struct MainShell: View {
                 }
                 .presentationDetents([.medium, .large])
             }
-        }
-        .task {
-            // Keep the login transition responsive. Private resources are loaded
-            // immediately after the shell is visible, without blocking login.
-            await Task.yield()
-            store.preparePrivateTraining()
         }
     }
 }
@@ -223,9 +195,6 @@ struct AppHeader: View {
                     Label(session.station, systemImage: "location.fill").font(.system(size: 10, weight: .bold))
                 }
                 .foregroundStyle(.secondary)
-                Text("\(session.aircraft?.model ?? "N/A") • \(session.aircraft?.customer ?? "DEMO")")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
             }
             Spacer()
             Button(action: onFleet) {
@@ -239,7 +208,7 @@ struct AppHeader: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(MVDTheme.background)
+        .background(Color(red: 0.05, green: 0.07, blue: 0.09))
     }
 }
 
@@ -302,7 +271,7 @@ struct DashboardView: View {
             }
             .padding(16)
         }
-        .background(MVDTheme.background.ignoresSafeArea())
+        .background(Color.appBackground)
     }
 }
 
@@ -328,972 +297,86 @@ struct SearchView: View {
     @State private var fim = ""
     @State private var maint = ""
     @State private var manual = "AMM"
-    @State private var selectedSeat = ""
-    @State private var selectedCMM = ""
     @State private var resultShown = false
     @State private var results: [MVDTrainingPayload] = []
-    @State private var resultIndex = 0
-    @State private var searchStatus = ""
-    @State private var selectedPhotos: [PhotosPickerItem] = []
-    @State private var sourceImage: UIImage?
-    @State private var extractedImage: UIImage?
-    @State private var showCamera = false
-    @State private var showAppLibrary = false
-    @State private var showExtractor = false
-    @State private var imageStatus = "No image selected"
-    private var primaryManuals: [String] {
-        let aard = session.aircraft?.model.contains("777-300") == true ? "AARD-300" : "AARD-200"
-        return ["AMM", "AIPC", "WDM", "FIM", "SRM", aard, "EO / SB"]
-    }
-
-    private let componentManuals = ["CMM", "IFE", "AMSAFE"]
-    private let groupedSafetyManuals = ["MEL", "CDL", "NEF", "TAC"]
-
-    private var primaryManualSelection: String {
-        primaryManuals.contains(manual) ? manual : primaryManuals[0]
-    }
-
-    private var safetyManualSelection: String {
-        groupedSafetyManuals.contains(manual) ? manual : groupedSafetyManuals[0]
-    }
-
-    private var componentManualSelection: String {
-        componentManuals.contains(manual) ? manual : componentManuals[0]
-    }
+    @State private var showCmmLocation = false
+    @State private var locationSelection: MVDLocationSelection?
+    private let manuals = ["AMM", "AIPC", "WDM", "FIM", "CMM"]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                MVDLogo().frame(width: 72, height: 72)
-                Text("AMERICAN AIRLINES").font(.title3.weight(.black))
+                Text("VISUAL INTELLIGENCE SEARCH").font(.title3.weight(.black))
                 Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    Button("RELOAD") { store.loadPrivateTrainingIndex() }
-                        .font(.caption.weight(.bold)).buttonStyle(.bordered)
-                }
-                if store.isPreparing {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("LOADING PRIVATE TRAINING…")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text("IMAGE SEARCH / EXTRACTION").sectionTitle()
-                Group {
-                    if let sourceImage {
-                        HStack(alignment: .top, spacing: 10) {
-                            MVDImagePreview(title: "ORIGINAL", image: sourceImage)
-                            if let extractedImage {
-                                MVDImagePreview(title: "EXTRACTED PIECE", image: extractedImage)
-                            } else {
-                                VStack(spacing: 8) {
-                                    Text("EXTRACTED PIECE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .fill(Color.black.opacity(0.55))
-                                        .overlay(Text("Tap EXTRACT PIECE").font(.caption).foregroundStyle(.secondary))
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 300)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 320)
-                    } else {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(Color.black.opacity(0.55))
-                            .frame(maxWidth: .infinity, minHeight: 320)
-                            .overlay(Text("PHOTO PREVIEW\nCAMERA OR PHOTO LIBRARY").multilineTextAlignment(.center).foregroundStyle(.secondary))
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.blue.opacity(0.65), lineWidth: 1))
-                HStack {
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button { showCamera = true } label: { Label("CAMERA", systemImage: "camera") }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 1, matching: .images) {
-                        Label("PHOTO LIBRARY", systemImage: "photo.on.rectangle")
-                    }.buttonStyle(.bordered)
-                    Button { showAppLibrary = true } label: {
-                        Label("APP LIBRARY", systemImage: "folder")
-                    }.buttonStyle(.bordered)
-                    if sourceImage != nil {
-                        Button("EXTRACT PIECE") { showExtractor = true }.buttonStyle(.borderedProminent)
-                    }
-                }
-                Text(imageStatus).font(.caption).foregroundStyle(.green)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Menu {
-                            ForEach(primaryManuals, id: \.self) { item in
-                                Button {
-                                    manual = item
-                                } label: {
-                                    if primaryManualSelection == item {
-                                        Label(item, systemImage: "checkmark")
-                                    } else {
-                                        Text(item)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(primaryManualSelection, systemImage: "chevron.down")
-                                .font(.caption.weight(.bold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(primaryManuals.contains(manual) ? .blue : .gray)
-
-                        Menu {
-                            ForEach(componentManuals, id: \.self) { item in
-                                Button {
-                                    manual = item
-                                } label: {
-                                    if componentManualSelection == item {
-                                        Label(item, systemImage: "checkmark")
-                                    } else {
-                                        Text(item)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(componentManualSelection, systemImage: "chevron.down")
-                                .font(.caption.weight(.bold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(componentManuals.contains(manual) ? .blue : .gray)
-
-                        Menu {
-                            ForEach(groupedSafetyManuals, id: \.self) { item in
-                                Button {
-                                    manual = item
-                                } label: {
-                                    if safetyManualSelection == item {
-                                        Label(item, systemImage: "checkmark")
-                                    } else {
-                                        Text(item)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(safetyManualSelection, systemImage: "chevron.down")
-                                .font(.caption.weight(.bold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(groupedSafetyManuals.contains(manual) ? .blue : .gray)
-                    }
-                }
-                cmmSelector
-                TextField("EICAS MESSAGE", text: $eicas)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .onChange(of: eicas) { value in eicas = value.uppercased() }
-                TextField("FIM CODE (XX-XX-XX)", text: Binding(
-                    get: { fim }, set: { fim = MVDSearchFormatter.fim($0) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                TextField("MAINT MSG (XX-XXXX)", text: Binding(
-                    get: { maint }, set: { maint = MVDSearchFormatter.maint($0) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                HStack {
-                    Spacer()
-                    Button {
-                        clearSearch()
-                    } label: {
-                        Label("CLEAR SEARCH", systemImage: "xmark.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.orange)
-                }
                 Button {
-                    let hasTextQuery = !eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    if !hasTextQuery, let context = sourceImage {
-                        results = store.searchByImages(context: context, extracted: extractedImage, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
-                    } else {
-                        results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
-                    }
-                    resultIndex = 0
-                    searchStatus = results.isEmpty
-                        ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
-                            ? "NOT FOUND IN \(manual)"
-                            : (store.hasTrainingForSearch(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM) ? "NO RESULTS FOUND" : "FOLDER NOT FOUND"))
-                        : "MATCH FOUND"
+                    showCmmLocation = true
+                } label: {
+                    Label("CMM LOCATION", systemImage: "mappin.and.ellipse")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+                if let locationSelection {
+                    CmmSelectionSummary(selection: locationSelection)
+                }
+                HStack { ForEach(manuals, id: \.self) { item in Button(item) { manual = item }.buttonStyle(.borderedProminent).tint(manual == item ? .blue : .gray) } }
+                TextField("EICAS MESSAGE", text: $eicas).textFieldStyle(.roundedBorder)
+                TextField("FIM CODE (XX-XX-XX)", text: $fim).textFieldStyle(.roundedBorder)
+                TextField("MAINT MSG (XX-XXXX)", text: $maint).textFieldStyle(.roundedBorder)
+                Button {
+                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual)
                     resultShown = true
                 } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(store.isPreparing || (eicas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && maint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && sourceImage == nil) || (manual == "CMM" && selectedCMM.isEmpty))
                 if resultShown {
-                    if results.indices.contains(resultIndex) {
-                        SearchResult(
-                            session: session,
-                            payload: results[resultIndex],
-                            manual: manual,
-                            eicas: eicas,
-                            fim: fim,
-                            maint: maint,
-                            store: store,
-                            status: searchStatus,
-                            position: resultIndex + 1,
-                            total: results.count,
-                            onNegativeFeedback: {
-                                store.registerSearchFeedback(for: results[resultIndex], positive: false)
-                                guard resultIndex + 1 < results.count else {
-                                    searchStatus = "NO MORE MATCHES"
-                                    return
-                                }
-                                resultIndex += 1
-                                searchStatus = "NEXT MATCH"
-                            }
-                        )
+                    if let first = results.first {
+                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint)
                     } else {
-                        Text(searchStatus).font(.headline).foregroundStyle(searchStatus == "FOLDER NOT FOUND" ? .red : .yellow).card()
+                        Text("NO LOCAL MATCHES").font(.headline).foregroundStyle(.secondary).card()
                     }
                 }
             }
             .padding(16)
         }
-        .background(MVDTheme.background.ignoresSafeArea())
-        .onChange(of: session.nose) { _ in
-            if manual.hasPrefix("AARD") { manual = "AMM" }
-        }
-        .onChange(of: selectedPhotos) { items in
-            guard let item = items.first else { return }
-            // Clear the PhotosPicker selection immediately. The picker can
-            // otherwise remain presented while the transferable is decoded,
-            // making the gallery appear frozen for several seconds.
-            selectedPhotos.removeAll()
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    let oriented = image.normalizedForVision()
-                    await MainActor.run { sourceImage = oriented; extractedImage = nil; imageStatus = "Full image loaded locally" }
-                }
+        .background(Color.appBackground)
+        .sheet(isPresented: $showCmmLocation) {
+            CmmLocationSheet(
+                aircraftModel: session.aircraft?.model ?? "B777-300",
+                nose: session.nose
+            ) { selection in
+                locationSelection = selection
             }
         }
-        .sheet(isPresented: $showCamera) {
-            CameraPicker { image in
-                if let image { sourceImage = image; extractedImage = nil; imageStatus = "Camera image loaded locally" }
-                showCamera = false
-            }
-        }
-        .sheet(isPresented: $showAppLibrary) {
-            AppLibraryPicker { image, name in
-                sourceImage = image
-                extractedImage = nil
-                imageStatus = "App image loaded locally: \(name)"
-                showAppLibrary = false
-            }
-        }
-        .sheet(isPresented: $showExtractor) {
-            if let image = sourceImage {
-                ImageExtractionView(image: image) { cropped in
-                    extractedImage = cropped
-                    imageStatus = "Piece extracted locally; SEARCH is ready"
-                    showExtractor = false
-                } onCancel: { showExtractor = false }
-            }
-        }
-    }
-
-    private func clearSearch() {
-        eicas = ""
-        fim = ""
-        maint = ""
-        manual = "AMM"
-        selectedSeat = ""
-        selectedCMM = ""
-        selectedPhotos = []
-        sourceImage = nil
-        extractedImage = nil
-        resultShown = false
-        results = []
-        resultIndex = 0
-        searchStatus = ""
-        imageStatus = "No image selected"
-    }
-
-    @ViewBuilder
-    private var cmmSelector: some View {
-        if manual == "CMM" {
-            let model = session.aircraft?.model ?? ""
-            let seats = MVDLocalSeatCatalog.seats(for: session.nose)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("CMM APPLICABILITY / SEAT").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                Picker("SEAT", selection: $selectedSeat) {
-                    Text("SELECT SEAT").tag("")
-                    ForEach(seats, id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .onChange(of: selectedSeat) { seat in
-                    guard !seat.isEmpty,
-                          let configuration = MVDLocationData.configuration(manufacturer: session.aircraft?.manufacturer ?? "Boeing", model: model, nose: session.nose) else {
-                        selectedCMM = ""
-                        return
-                    }
-                    selectedCMM = MVDLocationData.resolveCMM(for: MVDCMMLocationSelection(domain: .seat, location: seat), configuration: configuration) ?? ""
-                }
-                if selectedCMM.isEmpty {
-                    Text("CMM will be resolved from the selected seat")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("ROUTE: CMM \(selectedCMM)")
-                        .font(.caption).foregroundStyle(.green)
-                }
-            }
-            .padding(10)
-            .background(Color.black.opacity(0.22))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-    }
-}
-
-private struct AppLibraryPicker: View {
-    let onSelect: (UIImage, String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var files: [URL] = []
-
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if files.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "photo.on.rectangle.angled").font(.largeTitle)
-                        Text("No images in SmartLookApp").font(.headline)
-                        Text("Copy JPG or PNG files into SmartLookApp Documents using Apple Devices.")
-                            .font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary)
-                    }.padding()
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(files, id: \.path) { file in
-                                Button {
-                                    if let image = UIImage(contentsOfFile: file.path) {
-                                        onSelect(image, file.lastPathComponent)
-                                    }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        if let image = UIImage(contentsOfFile: file.path) {
-                                            Image(uiImage: image).resizable().scaledToFill()
-                                                .frame(height: 105).clipped().cornerRadius(8)
-                                        } else {
-                                            Color.gray.frame(height: 105).cornerRadius(8)
-                                        }
-                                        Text(file.lastPathComponent).font(.caption2).lineLimit(2)
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }.padding()
-                    }
-                }
-            }
-            .navigationTitle("SmartLookApp Library")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-            }
-        }
-        .onAppear { files = appImageFiles() }
-    }
-
-    private func appImageFiles() -> [URL] {
-        let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let urls = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])?
-            .compactMap { $0 as? URL }) ?? []
-        return urls.filter { ["jpg", "jpeg", "png", "heic"].contains($0.pathExtension.lowercased()) }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-    }
-}
-
-private struct MVDImagePreview: View {
-    let title: String
-    let image: UIImage
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Text(title).font(.caption.weight(.bold)).foregroundStyle(.secondary)
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, minHeight: 300, maxHeight: 430)
-                .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-private enum MVDSearchFormatter {
-    /// Mirrors Android v12.2: eight alphanumeric characters, separators after positions 3 and 6.
-    static func fim(_ value: String) -> String {
-        format(value, maximum: 8, separatorAfter: [3, 6])
-    }
-
-    /// Mirrors Android v12.2: seven alphanumeric characters, separator after position 2.
-    static func maint(_ value: String) -> String {
-        format(value, maximum: 7, separatorAfter: [2])
-    }
-
-    private static func format(_ value: String, maximum: Int, separatorAfter: Set<Int>) -> String {
-        let characters = value.filter { $0.isLetter || $0.isNumber }
-            .uppercased().prefix(maximum)
-        var result = ""
-        for (index, character) in characters.enumerated() {
-            if separatorAfter.contains(index) { result.append("-") }
-            result.append(character)
-        }
-        return result
     }
 }
 
 struct SearchResult: View {
-    let session: MVDSession
     let payload: MVDTrainingPayload
     let manual: String
     let eicas: String
     let fim: String
     let maint: String
-    @ObservedObject var store: MVDLocalStore
-    let status: String
-    let position: Int
-    let total: Int
-    let onNegativeFeedback: () -> Void
-    @State private var feedback: Bool?
-    @State private var showQualificationStatus = false
-    @State private var documentTarget: MVDDocumentTarget?
-
-    private var qualificationRequirements: [MVDQualificationKind] {
-        var requirements: [MVDQualificationKind] = []
-        if payload.isRii { requirements.append(.rii) }
-        if payload.isLmp { requirements.append(.lmp) }
-        if payload.isEtops { requirements.append(.etops) }
-        return requirements
-    }
-
-    private var aardManualLabel: String {
-        let normalizedManual = manual.uppercased().replacingOccurrences(of: "AADR", with: "AARD")
-        if normalizedManual.contains("AARD-300") { return "AARD-300" }
-        if normalizedManual.contains("AARD-200") { return "AARD-200" }
-
-        let fleetAircraft = MVDLocalFleetCatalog.all.first {
-            $0.nose.caseInsensitiveCompare(payload.aircraftNose) == .orderedSame
-        }
-        let model = (fleetAircraft?.model ?? payload.model).uppercased().replacingOccurrences(of: " ", with: "-")
-        return model.contains("300") ? "AARD-300" : "AARD-200"
-    }
-
-    private var displayedManual: String {
-        if payload.isAadr { return aardManualLabel }
-        if !payload.matMessage.isEmpty && payload.manualType.caseInsensitiveCompare("FIM") == .orderedSame {
-            return "FIM"
-        }
-        let value = (manual.isEmpty ? payload.manualType : manual).uppercased()
-        return value.replacingOccurrences(of: "AADR", with: "AARD")
-    }
-
-    private func documentURL(from raw: String) -> URL? {
-        guard let match = raw.range(of: #"https?://[^\s)\]]+"#, options: .regularExpression) else { return nil }
-        return URL(string: String(raw[match]).replacingOccurrences(of: "\\&", with: "&"))
-    }
-
-    private func documentContext(for url: URL) -> MVDDocumentContext {
-        let ata = [payload.ataChapter, payload.subAta]
-            .filter { !$0.isEmpty && $0 != "N/A" }
-            .joined(separator: "-")
-        let searchTerm = [eicas, fim, maint].first { !$0.isEmpty } ?? payload.partName
-        return MVDDocumentContext(
-            recordId: payload.id,
-            customerCode: payload.customerCode.isEmpty ? "AA" : payload.customerCode,
-            aircraftNose: session.nose,
-            model: session.aircraft?.model ?? payload.model,
-            manualType: displayedManual,
-            ata: ata,
-            item: payload.item,
-            pageNumber: payload.pageNumber,
-            partName: payload.partName,
-            searchTerm: searchTerm,
-            documentURL: url.absoluteString
-        )
-    }
-
-    private func openDocument(_ url: URL, title: String) {
-        documentTarget = MVDDocumentTarget(title: title, url: url, context: documentContext(for: url))
-    }
-
-    @ViewBuilder
-    private func openDocumentButton(_ title: String, url: URL, tint: Color? = nil) -> some View {
-        Button { openDocument(url, title: title) } label: {
-            Label(title, systemImage: "safari")
-        }
-        .foregroundStyle(tint ?? .blue)
-    }
-
+    @State private var isSpeaking = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
-            Text("ATA \(payload.ataChapter.isEmpty ? "—" : payload.ataChapter)\(payload.subAta.isEmpty ? "" : "-\(payload.subAta)")").font(.title2.weight(.black))
-            if !payload.partName.isEmpty { Text(payload.partName).font(.headline).foregroundStyle(.blue) }
-            Text("Manual: \(displayedManual.isEmpty ? "—" : displayedManual)")
-            if !eicas.isEmpty {
-                Text("EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)").foregroundStyle(.secondary)
-            }
-            if !fim.isEmpty {
-                Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode)").foregroundStyle(.secondary)
-            }
-            if !maint.isEmpty {
-                Text("FIM: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
-            }
-            if payload.isRii {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("CRITICAL RII ITEM", systemImage: "exclamationmark.triangle.fill")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.red)
-                    if let riiURL = documentURL(from: payload.riiLink) {
-                        openDocumentButton("OPEN RII DOCUMENT", url: riiURL, tint: .red)
-                    }
+            Text("ATA \(payload.ataChapter)").font(.title2.weight(.black))
+            Text(payload.partName).font(.headline).foregroundStyle(.blue)
+            Text("Manual: \(payload.manualType) • EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)")
+            Text("FIM: \(payload.faultCode.isEmpty ? "—" : payload.faultCode) • MAINT: \(payload.matMessage.isEmpty ? "—" : payload.matMessage)").foregroundStyle(.secondary)
+            Link(destination: URL(string: "https://example.com/sanitized-boeing-link")!) { Label("OPEN DOCUMENT LINK", systemImage: "link") }
+            Button {
+                if isSpeaking {
+                    MVDLocalSpeech.shared.stop()
+                    isSpeaking = false
+                } else {
+                    MVDLocalSpeech.shared.speak(payload)
+                    isSpeaking = true
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-            }
-            if payload.isLmp, let lmpURL = documentURL(from: payload.lmpLink) {
-                openDocumentButton("OPEN LMP DOCUMENT", url: lmpURL, tint: .orange)
-            }
-            if payload.isEtops, let etopsURL = documentURL(from: payload.etopsLink) {
-                openDocumentButton("OPEN ETOPS DOCUMENT", url: etopsURL, tint: .orange)
-            }
-            if payload.isEo, let eoURL = documentURL(from: payload.eoLink) {
-                openDocumentButton("OPEN EO DOCUMENT", url: eoURL, tint: .orange)
-            }
-            if payload.isAadr {
-                Label("\(aardManualLabel) ITEM", systemImage: "exclamationmark.triangle.fill")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.orange)
-                if let aardURL = documentURL(from: payload.aadrLink) {
-                    openDocumentButton("OPEN \(aardManualLabel) DOCUMENT", url: aardURL, tint: .orange)
-                }
-            }
-            if !qualificationRequirements.isEmpty {
-                Button {
-                    showQualificationStatus = true
-                } label: {
-                    Label("Qualification Status", systemImage: "person.badge.shield.checkmark")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.blue)
-                .accessibilityHint("Opens the live qualification report for the selected aircraft and alert type")
-            }
-            if let url = payload.documentURL {
-                openDocumentButton("OPEN DOCUMENT", url: url)
-            } else {
-                Label("DOCUMENT LINK NOT AVAILABLE", systemImage: "link.slash").foregroundStyle(.secondary)
-            }
-            if let related = payload.relatedDocumentURL {
-                openDocumentButton("RELATED DOCUMENT / CHECK LINK", url: related, tint: .green)
-            }
-            Text(status).font(.caption.weight(.bold)).foregroundStyle(status == "MATCH FOUND" ? .green : .yellow)
-            if total > 1 {
-                Text("MATCH \\(position) OF \\(total)").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-            }
-            HStack {
-                Text("Was this result useful?").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button { feedback = true; store.registerSearchFeedback(for: payload, positive: true) } label: {
-                    Image(systemName: feedback == true ? "hand.thumbsup.fill" : "hand.thumbsup")
-                }.tint(.green)
-                Button { feedback = false; onNegativeFeedback() } label: {
-                    Image(systemName: feedback == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                }.tint(.red)
+            } label: {
+                Label(isSpeaking ? "STOP LOCAL VOICE" : "READ RESULT ALOUD", systemImage: isSpeaking ? "stop.circle" : "speaker.wave.2")
             }
         }
         .card()
-        .sheet(isPresented: $showQualificationStatus) {
-            QualificationStatusOverlay(session: session, requirements: qualificationRequirements)
-        }
-        .sheet(item: $documentTarget) { target in
-            MVDDocumentBrowser(target: target)
-        }
-    }
-}
-
-private struct MVDDocumentTarget: Identifiable {
-    let id = UUID()
-    let title: String
-    let url: URL
-    let context: MVDDocumentContext
-}
-
-private struct MVDPageJumpRequest: Identifiable {
-    let id = UUID()
-    let page: String
-}
-
-/// Visor web interno. Mantiene el documento y la sesión del portal dentro de
-/// SmartLookApp; no entrega credenciales ni contenido a un navegador externo.
-private struct MVDDocumentBrowser: View {
-    let target: MVDDocumentTarget
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var mateSession = MVDMateReadingSession.shared
-    @State private var isLoading = true
-    @State private var loadedTitle = ""
-    @State private var documentText = ""
-    @State private var scanRequestID: UUID?
-    @State private var pageJumpRequest: MVDPageJumpRequest?
-    @State private var portalLoginCompleted = false
-
-    /// All manuals use the same two-stage portal flow. CMM starts at the
-    /// Flatirons application entry point, which redirects to PFLogin with a
-    /// fresh flowId; other manuals establish the site's origin first. The
-    /// exact document route is loaded only in a second web view after sign-in.
-    private var portalAuthenticationURL: URL {
-        if target.context.manualType.uppercased().contains("CMM") {
-            // The Flatirons entry point creates the valid PFLogin flowId.
-            // Loading the bare PFLogin home or a stale /loginb2e flowId only
-            // shows the welcome page or an error.
-            return URL(string: "https://aa.flatironscloud.com/")!
-        }
-        guard var components = URLComponents(url: target.url, resolvingAgainstBaseURL: false) else {
-            return target.url
-        }
-        components.path = "/"
-        components.query = nil
-        components.fragment = nil
-        return components.url ?? target.url
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("DOCUMENT CONTEXT")
-                        .font(.caption.weight(.black))
-                        .foregroundStyle(.blue)
-                    Text("\(target.context.customerCode) • \(target.context.model) • \(target.context.aircraftNose) • \(target.context.manualType)")
-                        .font(.caption.weight(.semibold))
-                    Text("ATA \(target.context.ata.isEmpty ? "—" : target.context.ata) • \(target.context.partName.isEmpty ? target.context.recordId : target.context.partName)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if !target.context.item.isEmpty {
-                        Text("Selected item: \(target.context.item) • source page \(target.context.pageNumber.isEmpty ? "—" : target.context.pageNumber)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    if !documentText.isEmpty {
-                        Label("Document text captured locally for Mate (\(documentText.count) characters)", systemImage: "checkmark.circle.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.green)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-
-                ZStack {
-                    // Keep this web view alive after sign-in. Its default
-                    // website data store retains the portal cookies while the
-                    // document web view is opened above it.
-                    MVDDocumentWebView(
-                        url: portalAuthenticationURL,
-                        scanRequestID: nil,
-                        pageJumpRequest: nil,
-                        onStateChange: { loading, title, text in
-                            if !portalLoginCompleted {
-                                isLoading = loading
-                                loadedTitle = title
-                                documentText = text
-                            }
-                        }
-                    )
-                    .opacity(portalLoginCompleted ? 0 : 1)
-                    .allowsHitTesting(!portalLoginCompleted)
-                    .accessibilityHidden(portalLoginCompleted)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
-                    if portalLoginCompleted {
-                        MVDDocumentWebView(
-                            url: target.url,
-                            scanRequestID: scanRequestID,
-                            pageJumpRequest: pageJumpRequest,
-                            onStateChange: { loading, title, text in
-                                isLoading = loading
-                                loadedTitle = title
-                                documentText = text
-                                MVDDocumentSession.shared.update(context: target.context, text: text)
-                            }
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
-                    }
-                    if isLoading {
-                        ProgressView("Loading document…")
-                            .padding(12)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if !portalLoginCompleted {
-                    VStack(spacing: 6) {
-                        Text("PORTAL SIGN-IN REQUIRED")
-                            .font(.caption.weight(.black))
-                            .foregroundStyle(.orange)
-                        Text("Sign in in the portal above, then open the exact manual in a new tab.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        Button {
-                            portalLoginCompleted = true
-                            isLoading = true
-                            loadedTitle = ""
-                            documentText = ""
-                        } label: {
-                            Label("OPEN DOCUMENT", systemImage: "doc.text.magnifyingglass")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.orange)
-                    }
-                    .padding(.horizontal, 10)
-                }
-
-                if portalLoginCompleted, !loadedTitle.isEmpty {
-                    Text(loadedTitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Button {
-                    mateSession.begin(context: target.context)
-                    scanRequestID = UUID()
-                } label: {
-                    Label("MATE • READ OPEN PAGE + 50", systemImage: "text.magnifyingglass")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(mateSession.isReading || !portalLoginCompleted)
-
-                if mateSession.pagesRead > 0 {
-                    Text(mateSession.isReading
-                         ? "Mate reading pages: \(mateSession.pagesRead)/51…"
-                         : "Mate read \(mateSession.pagesRead) page(s) locally.")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(mateSession.isReading ? .blue : .green)
-                }
-                ForEach(mateSession.observations) { observation in
-                    HStack {
-                        Label("ITEM \(observation.item) → TABLE PAGE \(observation.tablePage)", systemImage: "arrow.turn.down.right")
-                            .font(.caption2.weight(.bold))
-                        Spacer()
-                        Button("GO") {
-                            pageJumpRequest = MVDPageJumpRequest(page: observation.tablePage)
-                        }
-                        .font(.caption2.weight(.bold))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                }
-                Text("Sign in manually if the portal requests credentials; SmartLookApp does not store them.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 10)
-            }
-            .padding(10)
-            .navigationTitle(target.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-private struct MVDDocumentWebView: UIViewRepresentable {
-    let url: URL
-    let scanRequestID: UUID?
-    let pageJumpRequest: MVDPageJumpRequest?
-    let onStateChange: (Bool, String, String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onStateChange: onStateChange) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        configuration.allowsInlineMediaPlayback = true
-        let controller = WKUserContentController()
-        controller.add(context.coordinator, name: "mateScan")
-        configuration.userContentController = controller
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
-        webView.allowsBackForwardNavigationGestures = true
-        webView.load(URLRequest(url: url))
-        return webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        if let scanRequestID, context.coordinator.lastScanRequestID != scanRequestID {
-            context.coordinator.lastScanRequestID = scanRequestID
-            context.coordinator.scanNextPages(in: webView, limit: 51)
-        }
-        if let pageJumpRequest, context.coordinator.lastPageJumpID != pageJumpRequest.id {
-            context.coordinator.lastPageJumpID = pageJumpRequest.id
-            context.coordinator.goToPage(pageJumpRequest.page, in: webView)
-        }
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-        let onStateChange: (Bool, String, String) -> Void
-        var lastScanRequestID: UUID?
-        var lastPageJumpID: UUID?
-
-        init(onStateChange: @escaping (Bool, String, String) -> Void) {
-            self.onStateChange = onStateChange
-        }
-
-        func scanNextPages(in webView: WKWebView, limit: Int) {
-            webView.evaluateJavaScript(scanScript(limit: limit), completionHandler: nil)
-        }
-
-        func goToPage(_ page: String, in webView: WKWebView) {
-            let pageJSON = (try? JSONSerialization.data(withJSONObject: page))
-                .flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
-            let script = """
-            (() => {
-              const wanted = \(pageJSON);
-              const inputs = Array.from(document.querySelectorAll('input'));
-              const input = inputs.find(node => /page|pagina/i.test(node.getAttribute('aria-label') || '') || /page|pagina/i.test(node.getAttribute('placeholder') || ''));
-              if (!input) return false;
-              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-              if (setter) setter.call(input, wanted); else input.value = wanted;
-              input.dispatchEvent(new Event('input', { bubbles: true }));
-              input.dispatchEvent(new Event('change', { bubbles: true }));
-              input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-              input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-              return true;
-            })();
-            """
-            webView.evaluateJavaScript(script, completionHandler: nil)
-        }
-
-        private func scanScript(limit: Int) -> String {
-            """
-            (() => {
-              const maxPages = \(limit);
-              const post = (payload) => {
-                try { window.webkit.messageHandlers.mateScan.postMessage(payload); } catch (_) {}
-              };
-              const normalized = value => (value || '').toString().replace(/\\s+/g, ' ').trim();
-              const pageNumber = body => {
-                const match = body.match(/(?:^|\\s)(\\d{1,4})\\s*(?:of|de)\\s*\\d{1,4}(?:\\s|$)/i);
-                return match ? match[1] : '';
-              };
-              const visible = node => !!node && !!(node.offsetWidth || node.offsetHeight || node.getClientRects().length);
-              const nextControl = () => Array.from(document.querySelectorAll('button,a,[role=button],input'))
-                .filter(visible)
-                .find(node => {
-                  const text = normalized(node.innerText || node.textContent || node.value || '').toUpperCase();
-                  const label = normalized(node.getAttribute('aria-label') || node.getAttribute('title') || '').toUpperCase();
-                  return /^(NEXT|>|›|»)$/.test(text) || /NEXT|PAGE DOWN|NEXT PAGE|SIGUIENTE/.test(label);
-                });
-              let index = 0;
-              const visited = new Set();
-              const capture = () => {
-                const body = normalized(document.body ? document.body.innerText || '' : '');
-                const currentURL = location.href;
-                const currentPage = pageNumber(body);
-                const key = currentURL + '|' + currentPage + '|' + body.slice(0, 160);
-                if (visited.has(key)) { post({ kind: 'done' }); return; }
-                visited.add(key);
-                post({ kind: 'page', index, pageNumber: currentPage, url: currentURL, title: document.title || '', text: body });
-                if (index + 1 >= maxPages) { post({ kind: 'done' }); return; }
-                const next = nextControl();
-                if (!next) { post({ kind: 'done' }); return; }
-                index += 1;
-                next.click();
-                window.setTimeout(capture, 1500);
-              };
-              capture();
-            })();
-            """
-        }
-
-        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "mateScan", let body = message.body as? [String: Any],
-                  let kind = body["kind"] as? String else { return }
-            if kind == "done" {
-                DispatchQueue.main.async { MVDMateReadingSession.shared.finish() }
-                return
-            }
-            guard kind == "page" else { return }
-            let index = (body["index"] as? NSNumber)?.intValue ?? 0
-            let snapshot = MVDMatePageSnapshot(
-                index: index,
-                pageNumber: body["pageNumber"] as? String ?? "",
-                url: body["url"] as? String ?? "",
-                title: body["title"] as? String ?? "",
-                text: body["text"] as? String ?? ""
-            )
-            DispatchQueue.main.async { MVDMateReadingSession.shared.append(snapshot) }
-        }
-
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            DispatchQueue.main.async { self.onStateChange(true, "", "") }
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            captureText(from: webView, remainingAttempts: 8)
-        }
-
-        private func captureText(from webView: WKWebView, remainingAttempts: Int) {
-            webView.evaluateJavaScript("document.body ? (document.body.innerText || '') : ''") { value, _ in
-                let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                DispatchQueue.main.async {
-                    self.onStateChange(false, webView.title ?? "", text)
-                    if text.isEmpty && remainingAttempts > 0 {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                            self.captureText(from: webView, remainingAttempts: remainingAttempts - 1)
-                        }
-                    }
-                }
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            DispatchQueue.main.async { self.onStateChange(false, "", "") }
-        }
-
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            DispatchQueue.main.async { self.onStateChange(false, "", "") }
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let allowedSchemes = ["http", "https", "blob", "data", "about"]
-            if let scheme = navigationAction.request.url?.scheme?.lowercased(), allowedSchemes.contains(scheme) {
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
-            }
-        }
-
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            // Algunos visores usan target=_blank: se mantiene dentro del mismo
-            // overlay y no se delega a otra aplicación.
-            if navigationAction.targetFrame == nil {
-                webView.load(navigationAction.request)
-            }
-            return nil
-        }
     }
 }
 
@@ -1311,62 +394,99 @@ struct TrainingView: View {
     @State private var rii = false
     @State private var lmp = false
     @State private var etops = false
-    @State private var selectedSeat = ""
     @State private var saved = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var importedPhotoNames: [String] = []
+    @State private var pendingTrainingImages: [UIImage] = []
     @State private var photoStatus = ""
     @State private var extractedText = ""
     @State private var showCamera = false
+    @State private var showImageExtractor = false
+    @State private var showCmmLocation = false
+    @State private var locationSelection: MVDLocationSelection?
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         let limited = Array(items.prefix(10))
-        importedPhotoNames = limited.indices.map { "local-photo-\($0 + 1)" }
-        photoStatus = "Preparing local photo storage…"
+        importedPhotoNames = []
+        pendingTrainingImages = []
+        extractedText = ""
+        photoStatus = "Loading photos for touch extraction…"
         Task {
-            let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("TrainingData", isDirectory: true)
-                .appendingPathComponent(session.nose, isDirectory: true)
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var savedCount = 0
-            var extractedParts: [String] = []
-            for (index, item) in limited.enumerated() {
+            var loadedImages: [UIImage] = []
+            for item in limited {
                 if let data = try? await item.loadTransferable(type: Data.self) {
-                    let destination = folder.appendingPathComponent("local-photo-\(index + 1).jpg")
-                    try? data.write(to: destination, options: .atomic)
-                    let text = await MVDLocalExtraction.text(from: data)
-                    if !text.isEmpty { extractedParts.append(text) }
-                    savedCount += 1
+                    if let image = UIImage(data: data) {
+                        // Match Android v12.2: normalize orientation and cap the
+                        // working bitmap at 1024 px before mapping the touch.
+                        loadedImages.append(MVDTouchImageExtractor.prepare(image))
+                    }
                 }
             }
-            let finalCount = savedCount
-            let finalText = extractedParts.joined(separator: " ")
             await MainActor.run {
-                extractedText = finalText
-                photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)."
+                pendingTrainingImages = loadedImages
+                photoStatus = loadedImages.isEmpty
+                    ? "No readable photos were loaded."
+                    : "\(loadedImages.count) photo(s) ready. Tap EXTRACT FROM TOUCH."
+                if !loadedImages.isEmpty {
+                    showImageExtractor = true
+                }
             }
         }
     }
 
-    private func saveCapturedImage(_ image: UIImage) {
-        guard let data = image.jpegData(compressionQuality: 0.9) else { return }
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("TrainingData", isDirectory: true)
-            .appendingPathComponent(session.nose, isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let index = importedPhotoNames.count + 1
-        let destination = folder.appendingPathComponent("camera-photo-\(index).jpg")
-        try? data.write(to: destination, options: .atomic)
-        importedPhotoNames.append("camera-photo-\(index)")
-        photoStatus = "Camera photo staged locally for \(session.nose)."
+    private func stageCapturedImage(_ image: UIImage) {
+        pendingTrainingImages = [MVDTouchImageExtractor.prepare(image)]
+        importedPhotoNames = []
+        extractedText = ""
+        photoStatus = "Camera photo ready. Tap EXTRACT FROM TOUCH."
+    }
+
+    private func saveExtractedImages(_ results: [MVDExtractedTrainingImage]) {
+        guard !results.isEmpty else { return }
+        let folder = MVDTrainingPaths.aircraftFolder(
+            model: session.aircraft?.model ?? "N/A",
+            customer: session.aircraft?.customer ?? "DEMO",
+            nose: session.nose
+        )
+        photoStatus = "Saving selected image regions…"
+
+        Task {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var names: [String] = []
+            var extractedParts: [String] = []
+
+            for result in results.sorted(by: { $0.sourceIndex < $1.sourceIndex }) {
+                guard let data = result.image.jpegData(compressionQuality: 0.9) else { continue }
+                let name = "extracted-photo-\(result.sourceIndex + 1).jpg"
+                let destination = folder.appendingPathComponent(name)
+                try? data.write(to: destination, options: .atomic)
+                names.append(name)
+
+                let text = await MVDLocalExtraction.text(from: data)
+                if !text.isEmpty { extractedParts.append(text) }
+            }
+
+            await MainActor.run {
+                importedPhotoNames = names
+                pendingTrainingImages = []
+                extractedText = extractedParts.joined(separator: " ")
+                photoStatus = "\(names.count) extracted region(s) staged locally for \(session.nose)."
+            }
+        }
     }
 
     var body: some View {
         Form {
-            Section("AI TRAINING CENTER") {
-                MVDLogo().frame(width: 72, height: 72)
-                Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green)
-                Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")")
+            Section("AI TRAINING CENTER") { Text("ROOT: Application Support / TrainingData").font(.caption).foregroundStyle(.green); Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")") }
+            Section("CMM LOCATION") {
+                Button {
+                    showCmmLocation = true
+                } label: {
+                    Label("SELECT SEAT / GALLEY / LAVATORY / CREW STATION / STOWAGE BIN", systemImage: "mappin.and.ellipse")
+                }
+                if let locationSelection {
+                    CmmSelectionSummary(selection: locationSelection)
+                }
             }
             Section("EDIT EXISTING DATA") { TextField("PASTE JSON FILENAME TO EDIT", text: .constant("")); Button("LOAD") { } }
             Section("PHOTO LABELING (MAX 10)") {
@@ -1385,26 +505,24 @@ struct TrainingView: View {
                     ForEach(importedPhotoNames, id: \.self) { name in
                         Text(name).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(photoStatus).font(.caption).foregroundStyle(.green)
                     if !extractedText.isEmpty {
                         Text("AI EXTRACTED (LOCAL OCR): \(extractedText)")
                             .font(.caption)
                             .foregroundStyle(.blue)
                     }
                 }
-            }
-            Section("SEAT / CMM LOCATOR") {
-                let seats = MVDLocalSeatCatalog.seats(for: session.nose)
-                if seats.isEmpty {
-                    Text("Import PrivateFleet/seat-\(session.nose).json to show the complete seat list.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Picker("Seat", selection: $selectedSeat) {
-                        Text("Select seat").tag("")
-                        ForEach(seats, id: \.self) { Text($0).tag($0) }
+                if !photoStatus.isEmpty {
+                    Text(photoStatus).font(.caption).foregroundStyle(.green)
+                }
+                if !pendingTrainingImages.isEmpty {
+                    Button {
+                        showImageExtractor = true
+                    } label: {
+                        Label("EXTRACT FROM TOUCH", systemImage: "scope")
                     }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("The original photo is not used for OCR; only the region selected by touch is staged.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Section("MANUAL LINKS QUEUE") { TextField("PASTE BOEING LINK", text: .constant("")); HStack { TextField("ATA", text: .constant("")); TextField("SUB-ATA", text: .constant("")) }; Button("ADD TO QUEUE (+)") { } }
@@ -1428,273 +546,43 @@ struct TrainingView: View {
                     faultCode: faultCode,
                     eicasMessage: eicas,
                     description: description.isEmpty ? "Local MVD training record" : description,
-                    imageFiles: importedPhotoNames
+                    imageFiles: importedPhotoNames,
+                    locationDomain: locationSelection?.domain.rawValue ?? "",
+                    componentLocation: locationSelection?.location ?? "",
+                    cmmNumbers: locationSelection?.cmmNumbers ?? []
                 ))
                 saved = true
             } label: { Label("SAVE ALL & COMPRESS DATA", systemImage: "externaldrive.badge.checkmark") }
             if saved { Text("Sanitized training record staged locally.").foregroundStyle(.green) }
         }
         .scrollContentBackground(.hidden)
-        .background(MVDTheme.background.ignoresSafeArea())
+        .background(Color.appBackground)
         .sheet(isPresented: $showCamera) {
             CameraPicker { image in
-                if let image { saveCapturedImage(image) }
+                if let image { stageCapturedImage(image) }
                 showCamera = false
-            }
-        }
-    }
-}
-
-private struct ImageExtractionView: View {
-    let image: UIImage
-    let onAccept: (UIImage) -> Void
-    let onCancel: () -> Void
-    private var visionImage: UIImage { image.normalizedForVision() }
-    @State private var selectedPoint: CGPoint?
-    @State private var isProcessing = false
-    @State private var extractionMessage = "Tap the piece you want to extract"
-    @State private var zoomScale: CGFloat = 1
-    @State private var panOffset: CGSize = .zero
-    @State private var panStart: CGSize = .zero
-    @State private var scaleStart: CGFloat = 1
-
-    var body: some View {
-        NavigationStack {
-            GeometryReader { proxy in
-                ZStack {
-                    Color.black
-                    Image(uiImage: visionImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect(zoomScale)
-                        .offset(panOffset)
-                    if let selectedPoint {
-                        let baseRect = displayedImageRect(in: proxy.size)
-                        let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
-                        let imagePoint = CGPoint(
-                            x: baseRect.minX + selectedPoint.x * baseRect.width,
-                            y: baseRect.minY + selectedPoint.y * baseRect.height
-                        )
-                        let targetPoint = CGPoint(
-                            x: center.x + (imagePoint.x - center.x) * zoomScale + panOffset.width,
-                            y: center.y + (imagePoint.y - center.y) * zoomScale + panOffset.height
-                        )
-                        Circle().fill(.cyan).frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(.white, lineWidth: 2))
-                            .position(targetPoint)
-                    }
-                    if isProcessing { ProgressView().tint(.white).scaleEffect(1.5) }
-                }
-                .contentShape(Rectangle())
-                // Keep taps independent from panning. This avoids DragGesture's
-                // transformed coordinates selecting a different object after a
-                // small finger movement, while still matching Android's zoom/pan
-                // coordinate inversion.
-                .gesture(
-                    DragGesture(minimumDistance: 10)
-                        .onChanged { value in
-                            guard zoomScale > 1, !isProcessing else { return }
-                            panOffset = clampedPan(
-                                CGSize(
-                                    width: panStart.width + value.translation.width,
-                                    height: panStart.height + value.translation.height
-                                ),
-                                in: proxy.size
-                            )
-                        }
-                        .onEnded { _ in
-                            panStart = panOffset
-                        }
-                )
-                .simultaneousGesture(
-                    SpatialTapGesture().onEnded { value in
-                        guard !isProcessing,
-                              let point = normalizedPoint(at: value.location, in: proxy.size) else { return }
-                        selectedPoint = point
-                        extractionMessage = "Segmenting the tapped piece…"
-                        segment(at: point)
-                    }
-                )
-                .simultaneousGesture(
-                    MagnificationGesture()
-                        .onChanged { value in
-                            guard !isProcessing else { return }
-                            zoomScale = min(max(scaleStart * value, 1), 6)
-                            panOffset = clampedPan(panOffset, in: proxy.size)
-                        }
-                        .onEnded { _ in
-                            scaleStart = zoomScale
-                            if zoomScale <= 1 {
-                                zoomScale = 1
-                                scaleStart = 1
-                                panOffset = .zero
-                                panStart = .zero
-                            } else {
-                                panStart = panOffset
-                            }
-                        }
-                )
-            }
-            .navigationTitle("EXTRACT SILHOUETTE")
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    Text(extractionMessage).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
-                    Button {
-                        if let selectedPoint { segment(at: selectedPoint) }
-                    } label: { Label("RETRY EXTRACTION", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.borderedProminent).disabled(isProcessing || selectedPoint == nil)
-                }.padding().background(.black.opacity(0.82))
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
-            }
-        }
-    }
-
-    private func segment(at point: CGPoint) {
-        guard !isProcessing else { return }
-        isProcessing = true
-        extractionMessage = "Segmenting piece…"
-        DispatchQueue.global(qos: .userInitiated).async {
-            let extracted = autoreleasepool {
-                MVDMobileSAM.shared.extract(visionImage, normalizedPoint: point)
-            }
-            DispatchQueue.main.async {
-                isProcessing = false
-                if let extracted {
-                    extractionMessage = "Silhouette extracted on black background"
-                    onAccept(extracted)
-                } else {
-                    extractionMessage = "Could not segment that point; tap the piece and retry"
-                }
-            }
-        }
-    }
-
-    private func normalizedPoint(at location: CGPoint, in containerSize: CGSize) -> CGPoint? {
-        let imageRect = displayedImageRect(in: containerSize)
-        let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
-        let untransformed = CGPoint(
-            x: center.x + (location.x - center.x - panOffset.width) / zoomScale,
-            y: center.y + (location.y - center.y - panOffset.height) / zoomScale
-        )
-        guard imageRect.contains(untransformed), imageRect.width > 0, imageRect.height > 0 else { return nil }
-        return CGPoint(
-            x: min(max((untransformed.x - imageRect.minX) / imageRect.width, 0), 1),
-            y: min(max((untransformed.y - imageRect.minY) / imageRect.height, 0), 1)
-        )
-    }
-
-    private func clampedPan(_ proposed: CGSize, in containerSize: CGSize) -> CGSize {
-        let imageRect = displayedImageRect(in: containerSize)
-        let maxX = max(0, (imageRect.width * zoomScale - imageRect.width) / 2)
-        let maxY = max(0, (imageRect.height * zoomScale - imageRect.height) / 2)
-        return CGSize(
-            width: min(max(proposed.width, -maxX), maxX),
-            height: min(max(proposed.height, -maxY), maxY)
-        )
-    }
-
-    private func displayedImageRect(in size: CGSize) -> CGRect {
-        let imageSize = visionImage.size
-        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
-        let scale = min(size.width / imageSize.width, size.height / imageSize.height)
-        let displayed = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        return CGRect(
-            x: (size.width - displayed.width) / 2,
-            y: (size.height - displayed.height) / 2,
-            width: displayed.width,
-            height: displayed.height
-        )
-    }
-}
-
-extension UIImage {
-    /// Photos from the iPad can carry a camera orientation in metadata while the
-    /// underlying CGImage remains unrotated. Render once with orientation .up so
-    /// the visible tap coordinates and Vision coordinates use the same pixels.
-    func normalizedForVision() -> UIImage {
-        guard imageOrientation != .up else { return self }
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = scale
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            draw(in: CGRect(origin: .zero, size: size))
-        }
-    }
-
-    /// Bounds the temporary segmentation image to avoid memory spikes on iPad
-    /// when the user retries several extractions in one session.
-    func downsampled(maxDimension: CGFloat) -> UIImage {
-        let longestSide = max(size.width, size.height)
-        guard longestSide > maxDimension, longestSide > 0 else { return self }
-        let factor = maxDimension / longestSide
-        let targetSize = CGSize(width: max(1, size.width * factor), height: max(1, size.height * factor))
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-            draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-    }
-}
-
-private enum MVDImageExtractor {
-    static func extract(_ image: UIImage, normalizedPoint: CGPoint?) -> UIImage? {
-        guard #available(iOS 17.0, *), let cgImage = image.cgImage else { return nil }
-        let request = VNGenerateForegroundInstanceMaskRequest()
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
-        do {
-            try handler.perform([request])
-            guard let observation = request.results?.first as? VNInstanceMaskObservation else { return nil }
-            let instances: IndexSet
-            if let normalizedPoint {
-                // Vision uses a bottom-left origin; the UI point uses a top-left origin.
-                let visionPoint = CGPoint(x: normalizedPoint.x, y: 1 - normalizedPoint.y)
-                let maskBuffer = observation.instanceMask
-                let width = CVPixelBufferGetWidth(maskBuffer)
-                let height = CVPixelBufferGetHeight(maskBuffer)
-                let pixelX = min(max(Int(visionPoint.x * CGFloat(width)), 0), width - 1)
-                let pixelY = min(max(Int(visionPoint.y * CGFloat(height)), 0), height - 1)
-                CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
-                defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
-                guard let baseAddress = CVPixelBufferGetBaseAddress(maskBuffer) else { return nil }
-                let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
-                let pixels = baseAddress.assumingMemoryBound(to: UInt8.self)
-                var selectedInstance: UInt8 = 0
-                // A tap can land on an anti-aliased edge. Search a small neighborhood,
-                // while still preferring the exact tapped pixel.
-                for radius in 0...12 where selectedInstance == 0 {
-                    for offsetY in -radius...radius where selectedInstance == 0 {
-                        for offsetX in -radius...radius {
-                            let x = pixelX + offsetX
-                            let y = pixelY + offsetY
-                            guard x >= 0, x < width, y >= 0, y < height else { continue }
-                            let value = pixels[y * bytesPerRow + x]
-                            if value > 0 {
-                                selectedInstance = value
-                                break
-                            }
-                        }
+                if image != nil {
+                    // Let the camera sheet finish dismissing before opening the
+                    // same touch-extraction sheet used by PhotosPicker.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        showImageExtractor = true
                     }
                 }
-                guard selectedInstance > 0 else { return nil }
-                instances = IndexSet(integer: Int(selectedInstance))
-            } else {
-                instances = observation.allInstances
             }
-            guard let mask = try? observation.generateScaledMaskForImage(forInstances: instances, from: handler) else { return nil }
-            let source = CIImage(cgImage: cgImage)
-            let maskImage = CIImage(cvPixelBuffer: mask)
-            let background = CIImage(color: .black).cropped(to: source.extent)
-            let output = source.applyingFilter("CIBlendWithMask", parameters: [
-                kCIInputBackgroundImageKey: background,
-                kCIInputMaskImageKey: maskImage
-            ])
-            let context = CIContext()
-            guard let result = context.createCGImage(output, from: output.extent) else { return nil }
-            return UIImage(cgImage: result, scale: image.scale, orientation: image.imageOrientation)
-        } catch {
-            return nil
+        }
+        .sheet(isPresented: $showCmmLocation) {
+            CmmLocationSheet(
+                aircraftModel: session.aircraft?.model ?? "B777-300",
+                nose: session.nose
+            ) { selection in
+                locationSelection = selection
+            }
+        }
+        .sheet(isPresented: $showImageExtractor) {
+            MVDImageExtractionSheet(images: pendingTrainingImages) { results in
+                saveExtractedImages(results)
+            }
         }
     }
 }
@@ -1747,258 +635,19 @@ private enum MVDLocalExtraction {
     }
 }
 
-// MARK: - Live Qualification Status
+private final class MVDLocalSpeech {
+    static let shared = MVDLocalSpeech()
+    private let synthesizer = AVSpeechSynthesizer()
 
-private enum MVDQualificationKind: String, CaseIterable, Codable, Identifiable {
-    case rii = "RII"
-    case lmp = "LMP"
-    case etops = "ETOPS"
-
-    var id: String { rawValue }
-    var displayName: String { rawValue }
-}
-
-private struct MVDQualificationResult: Identifiable {
-    let id = UUID()
-    let kind: MVDQualificationKind
-    let qualified: Bool?
-    let detail: String
-}
-
-private enum MVDQualificationPortal {
-    static let reportURL = URL(string: "https://aa.sumtotal.host/jasperserver-pro/flow.html?_flowId=viewReportFlow&standAlone=true&ParentFolderUri=%2FCustom%2FReports%2FBusiness_Units%2FTechnical_Operations%2FMy_Reports_TO&reportUnit=%2FCustom%2FReports%2FBusiness_Units%2FTechnical_Operations%2FMy_Reports_TO%2FT01_Main_report_1&Portal=1")!
-
-    static func automationScript(model: String, requirements: [String]) -> String {
-        let modelJSON = jsonLiteral(model)
-        let requirementsJSON = jsonLiteral(requirements)
-        return """
-        (() => {
-          const aircraftModel = \(modelJSON);
-          const requested = \(requirementsJSON);
-          const messageName = "qualificationStatus";
-          const normalized = value => (value || "").toString().replace(/[\\u2013\\u2014]/g, "-").replace(/\\s+/g, " ").trim().toUpperCase();
-          const post = (event, states, status) => {
-            try { window.webkit.messageHandlers[messageName].postMessage({ event, states, status }); } catch (_) {}
-          };
-          const textOf = element => normalized(element && (element.innerText || element.textContent));
-          const visible = element => !!element && !!(element.offsetWidth || element.offsetHeight || element.getClientRects().length);
-          const modelText = normalized(aircraftModel).replace(/-/g, " ");
-          const aliases = kind => [
-            modelText + " " + kind,
-            normalized(aircraftModel) + " " + kind,
-            modelText + "-" + kind,
-            "B777 " + kind
-          ];
-          const clickText = candidates => {
-            const wanted = candidates.map(normalized);
-            const nodes = Array.from(document.querySelectorAll("button,[role=button],a,label,li,option,span,div"));
-            const match = nodes.find(node => visible(node) && wanted.some(value => textOf(node) === value));
-            if (match) { match.click(); return true; }
-            return false;
-          };
-          const selectOption = candidates => {
-            const wanted = candidates.map(normalized);
-            for (const select of document.querySelectorAll("select")) {
-              const option = Array.from(select.options).find(item => wanted.some(value => normalized(item.textContent) === value || normalized(item.textContent).includes(value)));
-              if (option) {
-                select.value = option.value;
-                select.dispatchEvent(new Event("change", { bubbles: true }));
-                return true;
-              }
-            }
-            return false;
-          };
-          const parseStates = bodyText => {
-            const upper = normalized(bodyText);
-            return requested.map(kind => {
-              const index = upper.indexOf(kind);
-              if (index < 0) return { kind, qualified: null, detail: "Qualification not present in report" };
-              const excerpt = upper.slice(index, index + 320);
-              const notQualified = /NOT QUALIFIED|UNQUALIFIED|NOT\\s+CURRENT/.test(excerpt);
-              const qualified = !notQualified && /\\bQUALIFIED\\b/.test(excerpt) ? true : (notQualified ? false : null);
-              return { kind, qualified, detail: excerpt.slice(0, 180) };
-            });
-          };
-          let controlsApplied = false;
-          const run = () => {
-            const bodyText = document.body ? document.body.innerText || "" : "";
-            const upper = normalized(bodyText);
-            if (upper.includes("SSO ERROR") || upper.includes("ERR-6ERR-4")) {
-              post("sso_error", [], "The qualification portal requires American Airlines sign-in.");
-              return;
-            }
-            const hasControls = upper.includes("INPUT CONTROLS") || upper.includes("QUALIFICATION TYPE");
-            if (!hasControls) {
-              post("waiting", [], "Sign in to the qualification portal; SmartLookApp will continue after the report loads.");
-              return;
-            }
-            if (controlsApplied) {
-              post("result", parseStates(bodyText), "Qualification status read from the live report.");
-              return;
-            }
-            requested.forEach(kind => {
-              const candidates = aliases(kind);
-              selectOption(candidates);
-              clickText(candidates);
-            });
-            selectOption([modelText + " RUN", normalized(aircraftModel) + " RUN", "B777 RUN"]);
-            clickText(["APPLY"]);
-            controlsApplied = true;
-            const states = parseStates(document.body ? document.body.innerText || "" : "");
-            post("scan", states, "Qualification report loaded; applying requested filters…");
-            window.setTimeout(() => {
-              clickText(["OK"]);
-              const finalStates = parseStates(document.body ? document.body.innerText || "" : "");
-              post("result", finalStates, "Qualification status read from the live report.");
-            }, 4500);
-          };
-          run();
-          window.setInterval(run, 7000);
-        })();
-        """
+    func speak(_ payload: MVDTrainingPayload) {
+        synthesizer.stopSpeaking(at: .immediate)
+        let text = "ATA \(payload.ataChapter). \(payload.partName). EICAS \(payload.eicasMessage). Fault code \(payload.faultCode)."
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = 0.48
+        synthesizer.speak(utterance)
     }
 
-    private static func jsonLiteral(_ value: Any) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: value),
-              let string = String(data: data, encoding: .utf8) else { return "null" }
-        return string
-    }
-}
-
-private struct QualificationStatusOverlay: View {
-    let session: MVDSession
-    let requirements: [MVDQualificationKind]
-    @Environment(\.dismiss) private var dismiss
-    @State private var results: [MVDQualificationResult] = []
-    @State private var portalStatus = "Opening live Qualification Status report…"
-
-    private var model: String { session.aircraft?.model ?? "B777-200" }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LIVE QUALIFICATION STATUS")
-                        .font(.headline.weight(.black))
-                    Text("Aircraft: \(model) • Nose: \(session.nose)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text("Requested: \(requirements.map(\.displayName).joined(separator: ", "))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if !results.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(results) { result in
-                            HStack {
-                                Text("USER \(result.kind.displayName)")
-                                    .font(.subheadline.weight(.bold))
-                                Spacer()
-                                if result.qualified == true {
-                                    Label("QUALIFIED", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                                } else if result.qualified == false {
-                                    Label("NOT QUALIFIED", systemImage: "xmark.circle.fill").foregroundStyle(.red)
-                                } else {
-                                    Label("NOT DETECTED", systemImage: "questionmark.circle.fill").foregroundStyle(.yellow)
-                                }
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                Text(portalStatus)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(portalStatus.localizedCaseInsensitiveContains("requires") ? .orange : .secondary)
-
-                QualificationStatusWebView(
-                    session: session,
-                    requirements: requirements,
-                    onUpdate: { states, status in
-                        results = states
-                        portalStatus = status
-                    }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.blue.opacity(0.55)))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                Text("La contraseña se introduce únicamente en el portal y no se almacena en SmartLookApp.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            .navigationTitle("Qualification Status")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-            }
-        }
-    }
-}
-
-private struct QualificationStatusWebView: UIViewRepresentable {
-    let session: MVDSession
-    let requirements: [MVDQualificationKind]
-    let onUpdate: ([MVDQualificationResult], String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onUpdate: onUpdate) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        let controller = WKUserContentController()
-        controller.add(context.coordinator, name: "qualificationStatus")
-        let script = WKUserScript(
-            source: MVDQualificationPortal.automationScript(
-                model: session.aircraft?.model ?? "B777-200",
-                requirements: requirements.map(\.rawValue)
-            ),
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true
-        )
-        controller.addUserScript(script)
-        configuration.userContentController = controller
-
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
-        webView.allowsBackForwardNavigationGestures = true
-        webView.load(URLRequest(url: MVDQualificationPortal.reportURL))
-        return webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {}
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        let onUpdate: ([MVDQualificationResult], String) -> Void
-
-        init(onUpdate: @escaping ([MVDQualificationResult], String) -> Void) { self.onUpdate = onUpdate }
-
-        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "qualificationStatus",
-                  let body = message.body as? [String: Any] else { return }
-            let status = body["status"] as? String ?? "Qualification report updated."
-            let rawStates = body["states"] as? [[String: Any]] ?? []
-            let parsed = rawStates.compactMap { state -> MVDQualificationResult? in
-                guard let kindRaw = state["kind"] as? String,
-                      let kind = MVDQualificationKind(rawValue: kindRaw.uppercased()) else { return nil }
-                let qualified = state["qualified"] as? Bool
-                return MVDQualificationResult(kind: kind, qualified: qualified, detail: state["detail"] as? String ?? "")
-            }
-            DispatchQueue.main.async { self.onUpdate(parsed, status) }
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let scheme = navigationAction.request.url?.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-                decisionHandler(.cancel)
-                DispatchQueue.main.async { self.onUpdate([], "The portal requested an external application; it was blocked inside SmartLookApp.") }
-                return
-            }
-            decisionHandler(.allow)
-        }
-    }
+    func stop() { synthesizer.stopSpeaking(at: .immediate) }
 }
 
 // MARK: - Audit
@@ -2011,32 +660,19 @@ struct AuditView: View {
     var body: some View {
         List {
             Section {
-                HStack { Text("AUDIT CHECKLIST").font(.headline.weight(.black)); Spacer(); Picker("Client", selection: $client) { Text("AA").tag("AA") }.labelsHidden() }
+                HStack { Text("AUDIT CHECKLIST").font(.headline.weight(.black)); Spacer(); Picker("Client", selection: $client) { Text("AA").tag("AA"); Text("DEMO").tag("DEMO") }.labelsHidden() }
             }
             Section("INDEX • PART NAME • DONE") {
-                if store.isPreparing {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        Text("LOADING AUDIT FROM PRIVATE TRAINING…")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                } else if store.audit.isEmpty {
-                    Text("No AMM, AIPC, WDM or CMM training records found on this iPad.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(store.audit.filter { $0.originClient.uppercased() == client }) { item in
-                        Button { store.toggleAudit(id: item.id) } label: {
-                            HStack { Text(item.ucid).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(item.title).font(.subheadline); Spacer(); Image(systemName: item.isDone ? "checkmark.square.fill" : "square").foregroundStyle(item.isDone ? .green : .secondary) }
-                        }
+                ForEach(store.audit) { item in
+                    Button { store.toggleAudit(id: item.id) } label: {
+                        HStack { Text(item.ucid).font(.caption.weight(.bold)).foregroundStyle(.purple); Text(item.title).font(.subheadline); Spacer(); Image(systemName: item.isDone ? "checkmark.square.fill" : "square").foregroundStyle(item.isDone ? .green : .secondary) }
                     }
                 }
             }
             Section { Text("Selected aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").font(.caption).foregroundStyle(.secondary) }
         }
         .scrollContentBackground(.hidden)
-        .background(MVDTheme.background.ignoresSafeArea())
+        .background(Color.appBackground)
     }
 }
 
@@ -2045,18 +681,8 @@ private extension View {
     func sectionTitle() -> some View { self.font(.caption.weight(.bold)).foregroundStyle(.secondary) }
 }
 
-private enum MVDTheme {
-    /// Dark graphite/metal treatment matching the Android v12.2 visual language.
-    static let background = LinearGradient(
-        colors: [
-            Color(red: 0.19, green: 0.21, blue: 0.23),
-            Color(red: 0.10, green: 0.12, blue: 0.14),
-            Color(red: 0.16, green: 0.17, blue: 0.18),
-            Color(red: 0.07, green: 0.08, blue: 0.09)
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+private extension Color {
+    static let appBackground = Color(red: 0.05, green: 0.07, blue: 0.09)
 }
 
 #Preview { ContentView() }
