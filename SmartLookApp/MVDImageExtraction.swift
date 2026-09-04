@@ -68,6 +68,20 @@ enum MVDTouchImageExtractor {
         }
     }
 
+    /// Returns the immediate fixed-box fallback shown while Mobile-SAM is running.
+    /// If inference fails, this image remains available instead of leaving the result empty.
+    static func cropAroundTouch(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
+        let source = normalizedImage(image)
+        guard let cgImage = source.cgImage else { return nil }
+
+        let bounds = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        let cropRect = cropRectAroundTouch(source, pixelPoint: pixelPoint).intersection(bounds).integral
+        guard cropRect.width > 0, cropRect.height > 0, let cropped = cgImage.cropping(to: cropRect) else {
+            return nil
+        }
+        return UIImage(cgImage: cropped, scale: 1, orientation: .up)
+    }
+
     static func cropRectAroundTouch(_ image: UIImage, pixelPoint: CGPoint) -> CGRect {
         let size = pixelSize(of: image)
         let width = max(Int(size.width.rounded()), 1)
@@ -199,7 +213,7 @@ struct MVDImageExtractionSheet: View {
     @State private var baseZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var committedPan: CGSize = .zero
-    @State private var isProcessing = false
+    @State private var isSegmenting = false
 
     private let maxZoom: CGFloat = 12
 
@@ -250,8 +264,8 @@ struct MVDImageExtractionSheet: View {
                                 .position(x: markerRect.midX, y: markerRect.midY)
                         }
 
-                        if isProcessing {
-                            ProgressView("IDENTIFICANDO COMPONENTE…")
+                        if isSegmenting {
+                            ProgressView("SEGMENTANDO CON IA…")
                                 .tint(.blue)
                                 .padding(12)
                                 .background(.ultraThinMaterial)
@@ -263,7 +277,7 @@ struct MVDImageExtractionSheet: View {
                     .contentShape(Rectangle())
                     .simultaneousGesture(
                         SpatialTapGesture().onEnded { value in
-                            guard !isProcessing else { return }
+                            guard !isSegmenting else { return }
                             let pixelPoint = fit.pixelPoint(
                                 for: value.location,
                                 zoomScale: zoomScale,
@@ -271,7 +285,16 @@ struct MVDImageExtractionSheet: View {
                             )
                             selectedPixelPoint = pixelPoint
                             let index = activeIndex
-                            isProcessing = true
+
+                            // Show an immediate, touch-centered fallback while Mobile-SAM runs.
+                            // A successful segmentation replaces it; a failed one leaves it intact.
+                            if let fallback = MVDTouchImageExtractor.cropAroundTouch(
+                                image,
+                                pixelPoint: pixelPoint
+                            ) {
+                                extractedImages[index] = fallback
+                            }
+                            isSegmenting = true
 
                             Task {
                                 let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
@@ -282,7 +305,7 @@ struct MVDImageExtractionSheet: View {
                                     if let isolated {
                                         extractedImages[index] = isolated
                                     }
-                                    isProcessing = false
+                                    isSegmenting = false
                                 }
                             }
                         }
@@ -340,13 +363,13 @@ struct MVDImageExtractionSheet: View {
                 if images.count > 1 {
                     HStack {
                         Button("ANTERIOR") { move(by: -1) }
-                            .disabled(isProcessing || activeIndex == 0)
+                            .disabled(isSegmenting || activeIndex == 0)
                         Spacer()
                         Text("IMAGEN \(activeIndex + 1) / \(images.count)")
                             .font(.caption.weight(.bold))
                         Spacer()
                         Button("SIGUIENTE") { move(by: 1) }
-                            .disabled(isProcessing || activeIndex == images.count - 1)
+                            .disabled(isSegmenting || activeIndex == images.count - 1)
                     }
                 }
 
