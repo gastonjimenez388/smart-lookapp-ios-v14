@@ -14,6 +14,7 @@
 		A00000000000000000000006 /* B777FleetData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000017 /* B777FleetData.swift */; };
 		A00000000000000000000007 /* CmmLocationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000018 /* CmmLocationView.swift */; };
 		A00000000000000000000008 /* MVDImageExtraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019 /* MVDImageExtraction.swift */; };
+		A00000000000000000000009 /* SmartLookAppLogo.png in Resources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001A /* SmartLookAppLogo.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,6 +28,7 @@
 		A00000000000000000000017 /* B777FleetData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = B777FleetData.swift; sourceTree = "<group>"; };
 		A00000000000000000000018 /* CmmLocationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CmmLocationView.swift; sourceTree = "<group>"; };
 		A00000000000000000000019 /* MVDImageExtraction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MVDImageExtraction.swift; sourceTree = "<group>"; };
+		A0000000000000000000001A /* SmartLookAppLogo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SmartLookAppLogo.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -35,7 +37,7 @@
 
 /* Begin PBXGroup section */
 		A00000000000000000000030 = {isa = PBXGroup; children = (A00000000000000000000031, A00000000000000000000032); sourceTree = "<group>"; };
-		A00000000000000000000031 /* SmartLookApp */ = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019); path = SmartLookApp; sourceTree = "<group>"; };
+		A00000000000000000000031 /* SmartLookApp */ = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A); path = SmartLookApp; sourceTree = "<group>"; };
 		A00000000000000000000032 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000010); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -48,7 +50,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		A00000000000000000000042 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000042 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000009); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
