@@ -71,10 +71,18 @@ struct LoginView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                Image(systemName: "airplane.circle.fill")
-                    .font(.system(size: 82))
-                    .foregroundStyle(.blue)
-                    .padding(.top, 28)
+                if UIImage(named: "SmartLookAppLogo") != nil {
+                    Image("SmartLookAppLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 280, maxHeight: 90)
+                        .padding(.top, 28)
+                } else {
+                    Image(systemName: "airplane.circle.fill")
+                        .font(.system(size: 82))
+                        .foregroundStyle(.blue)
+                        .padding(.top, 28)
+                }
 
                 Text("Smart Lookapp")
                     .font(.system(size: 30, weight: .heavy))
@@ -301,13 +309,159 @@ struct SearchView: View {
     @State private var results: [MVDTrainingPayload] = []
     @State private var showCmmLocation = false
     @State private var locationSelection: MVDLocationSelection?
-    private let manuals = ["AMM", "AIPC", "WDM", "FIM", "CMM"]
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var sourceImages: [UIImage] = []
+    @State private var extractedImages: [MVDExtractedTrainingImage] = []
+    @State private var showCamera = false
+    @State private var showImageExtractor = false
+    @State private var imageStatus = "READY TO SCAN"
+    @State private var ocrText = ""
+    @State private var isOcrRunning = false
+    @State private var resultIndex = 0
+    private let manuals = ["AMM", "AIPC", "FIM", "WDM", "SRM", "MEL", "CMM", "IFE", "AADR"]
+
+    private var sourceImage: UIImage? { sourceImages.first }
+    private var extractedImage: UIImage? { extractedImages.first?.image }
+
+    private func importSearchPhotos(_ items: [PhotosPickerItem]) {
+        let limited = Array(items.prefix(10))
+        sourceImages = []
+        extractedImages = []
+        ocrText = ""
+        imageStatus = "LOADING PHOTO LIBRARY…"
+
+        Task {
+            var loaded: [UIImage] = []
+            for item in limited {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    loaded.append(MVDTouchImageExtractor.prepare(image))
+                }
+            }
+            await MainActor.run {
+                sourceImages = loaded
+                imageStatus = loaded.isEmpty
+                    ? "NO READABLE PHOTO WAS LOADED"
+                    : "\(loaded.count) PHOTO(S) READY — TAP EXTRACT"
+                if !loaded.isEmpty { showImageExtractor = true }
+            }
+        }
+    }
+
+    private func stageCameraImage(_ image: UIImage) {
+        sourceImages = [MVDTouchImageExtractor.prepare(image)]
+        extractedImages = []
+        ocrText = ""
+        imageStatus = "CAMERA PHOTO READY — TAP EXTRACT"
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            showImageExtractor = true
+        }
+    }
+
+    private func runOCR(on image: UIImage) {
+        guard let data = image.jpegData(compressionQuality: 0.9), !isOcrRunning else { return }
+        isOcrRunning = true
+        imageStatus = "READING IMAGE TEXT LOCALLY…"
+        Task {
+            let text = await MVDLocalExtraction.text(from: data)
+            await MainActor.run {
+                ocrText = text
+                isOcrRunning = false
+                imageStatus = text.isEmpty ? "IMAGE READY — NO OCR TEXT FOUND" : "OCR TEXT READY"
+            }
+        }
+    }
+
+    private func searchText() {
+        results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual)
+        resultIndex = 0
+        resultShown = true
+    }
+
+    private func searchByImage() {
+        guard !isOcrRunning else { return }
+        if !ocrText.isEmpty {
+            results = store.search(eicas: ocrText, fim: "", maint: "", manual: manual)
+            resultIndex = 0
+            resultShown = true
+            imageStatus = results.isEmpty ? "NO IMAGE MATCHES" : "IMAGE MATCH FOUND"
+            return
+        }
+
+        guard let image = extractedImage ?? sourceImage,
+              let data = image.jpegData(compressionQuality: 0.9) else { return }
+        isOcrRunning = true
+        imageStatus = "READING IMAGE TEXT LOCALLY…"
+        Task {
+            let text = await MVDLocalExtraction.text(from: data)
+            await MainActor.run {
+                ocrText = text
+                results = store.search(eicas: text, fim: "", maint: "", manual: manual)
+                resultIndex = 0
+                resultShown = true
+                isOcrRunning = false
+                imageStatus = results.isEmpty ? "NO IMAGE MATCHES" : "IMAGE MATCH FOUND"
+            }
+        }
+    }
+
+    private func startNewTask() {
+        eicas = ""
+        fim = ""
+        maint = ""
+        selectedPhotos = []
+        sourceImages = []
+        extractedImages = []
+        ocrText = ""
+        imageStatus = "READY TO SCAN"
+        isOcrRunning = false
+        results = []
+        resultIndex = 0
+        resultShown = false
+        locationSelection = nil
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("VISUAL INTELLIGENCE SEARCH").font(.title3.weight(.black))
                 Text("Aircraft: \(session.nose) • \(session.aircraft?.model ?? "B777-300")").foregroundStyle(.secondary)
+
+                // The previous IPA exposed the context image and the selected
+                // component directly in Search. Keep both stages visible so a
+                // technician can confirm the exact region before searching.
+                SearchImagePreview(source: sourceImage, extracted: extractedImage)
+
+                HStack(spacing: 8) {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showCamera = true } label: {
+                            Label("CAM", systemImage: "camera.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 10, matching: .images) {
+                        Label("GAL", systemImage: "photo.on.rectangle.angled")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        showImageExtractor = true
+                    } label: {
+                        Label("EXTRACT", systemImage: "wand.and.stars")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.purple)
+                    .disabled(sourceImages.isEmpty)
+                }
+                Text(imageStatus)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(sourceImages.isEmpty ? .secondary : .green)
+
                 Button {
                     showCmmLocation = true
                 } label: {
@@ -318,18 +472,66 @@ struct SearchView: View {
                 if let locationSelection {
                     CmmSelectionSummary(selection: locationSelection)
                 }
-                HStack { ForEach(manuals, id: \.self) { item in Button(item) { manual = item }.buttonStyle(.borderedProminent).tint(manual == item ? .blue : .gray) } }
-                TextField("EICAS MESSAGE", text: $eicas).textFieldStyle(.roundedBorder)
-                TextField("FIM CODE (XX-XX-XX)", text: $fim).textFieldStyle(.roundedBorder)
-                TextField("MAINT MSG (XX-XXXX)", text: $maint).textFieldStyle(.roundedBorder)
-                Button {
-                    results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual)
-                    resultShown = true
-                } label: { Label("SEARCH", systemImage: "magnifyingglass").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(manuals, id: \.self) { item in
+                            Button(item) {
+                                manual = item
+                                if item == "CMM" { showCmmLocation = true }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(manual == item ? .blue : .gray)
+                        }
+                    }
+                }
+
+                SearchInputRow(title: "EICAS MESSAGE", text: $eicas, action: searchText)
+                SearchInputRow(title: "FIM CODE (XX-XX-XX)", text: $fim, action: searchText)
+                SearchInputRow(title: "MAINT MSG (XX-XXXX)", text: $maint, action: searchText)
+
+                if sourceImage != nil || !ocrText.isEmpty || isOcrRunning {
+                    HStack(spacing: 8) {
+                        Image(systemName: "text.viewfinder").foregroundStyle(.secondary)
+                        Text(isOcrRunning ? "OCR: READING IMAGE…" : (ocrText.isEmpty ? "OCR: SEARCH BY IMAGE / PHOTO" : "OCR: \(ocrText)"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer()
+                        Button("GO") { searchByImage() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isOcrRunning)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button { startNewTask() } label: {
+                        Label("NEW TASK", systemImage: "xmark.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.yellow)
+
+                    Button { searchText() } label: {
+                        Label("SEARCH", systemImage: "magnifyingglass")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
                 if resultShown {
-                    if let first = results.first {
-                        SearchResult(payload: first, manual: manual, eicas: eicas, fim: fim, maint: maint)
+                    if !results.isEmpty {
+                        if results.count > 1 {
+                            HStack {
+                                Button("PREVIOUS") { resultIndex = max(0, resultIndex - 1) }
+                                    .disabled(resultIndex == 0)
+                                Spacer()
+                                Text("RESULT \(resultIndex + 1) / \(results.count)").font(.caption.weight(.bold))
+                                Spacer()
+                                Button("NEXT") { resultIndex = min(results.count - 1, resultIndex + 1) }
+                                    .disabled(resultIndex == results.count - 1)
+                            }
+                        }
+                        SearchResult(payload: results[resultIndex], manual: manual, eicas: eicas, fim: fim, maint: maint)
                     } else {
                         Text("NO LOCAL MATCHES").font(.headline).foregroundStyle(.secondary).card()
                     }
@@ -346,8 +548,97 @@ struct SearchView: View {
                 locationSelection = selection
             }
         }
+        .sheet(isPresented: $showCamera) {
+            CameraPicker { image in
+                showCamera = false
+                if let image { stageCameraImage(image) }
+            }
+        }
+        .sheet(isPresented: $showImageExtractor) {
+            MVDImageExtractionSheet(images: sourceImages) { extracted in
+                extractedImages = extracted
+                if let image = extracted.first?.image {
+                    imageStatus = "AI EXTRACTED — IMAGE READY FOR SEARCH"
+                    runOCR(on: image)
+                }
+            }
+        }
+        .onChange(of: selectedPhotos) { newItems in
+            importSearchPhotos(newItems)
+        }
     }
 }
+
+private struct SearchImagePreview: View {
+    let source: UIImage?
+    let extracted: UIImage?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                if let source {
+                    SearchImageCard(image: source, title: "CONTEXT", accent: .gray)
+                }
+                if let extracted {
+                    SearchImageCard(image: extracted, title: "AI EXTRACTED", accent: .blue)
+                }
+                if source == nil && extracted == nil {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(Color.black)
+                        Image(systemName: "photo.badge.plus").font(.system(size: 42)).foregroundStyle(.secondary)
+                    }
+                    .frame(width: 280, height: 190)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12)))
+                }
+            }
+        }
+        .frame(height: 190)
+    }
+}
+
+private struct SearchImageCard: View {
+    let image: UIImage
+    let title: String
+    let accent: Color
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 280, height: 190)
+            Text(title)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 5))
+                .padding(8)
+        }
+        .frame(width: 280, height: 190)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent, lineWidth: 1))
+    }
+}
+
+private struct SearchInputRow: View {
+    let title: String
+    @Binding var text: String
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField(title, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.characters)
+            Button("GO", action: action)
+                .buttonStyle(.borderedProminent)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+}
+
 
 struct SearchResult: View {
     let payload: MVDTrainingPayload
