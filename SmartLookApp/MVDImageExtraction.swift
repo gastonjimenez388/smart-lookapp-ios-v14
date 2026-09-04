@@ -258,7 +258,7 @@ struct MVDImageExtractionSheet: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 .allowsHitTesting(false)
                         }
-
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
                     .simultaneousGesture(
