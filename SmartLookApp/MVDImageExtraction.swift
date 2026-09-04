@@ -165,8 +165,8 @@ struct MVDImageFitGeometry {
         let imageX = unscaled.x - imageRect.minX
         let imageY = unscaled.y - imageRect.minY
         return CGPoint(
-            x: (imageX / max(imageRect.width, 1) * imageSize.width).clamped(to: 0...(imageSize.width - 1)),
-            y: (imageY / max(imageRect.height, 1) * imageSize.height).clamped(to: 0...(imageSize.height - 1))
+            x: (imageX / max(imageRect.width, 1) * max(imageSize.width - 1, 0)).clamped(to: 0...max(imageSize.width - 1, 0)),
+            y: (imageY / max(imageRect.height, 1) * max(imageSize.height - 1, 0)).clamped(to: 0...max(imageSize.height - 1, 0))
         )
     }
 
@@ -231,7 +231,7 @@ struct MVDImageExtractionSheet: View {
                     .multilineTextAlignment(.center)
 
                 GeometryReader { geometry in
-                    let image = images[activeIndex]
+                    let image = MVDTouchImageExtractor.normalized(images[activeIndex])
                     let fit = MVDTouchImageExtractor.fitGeometry(
                         image: image,
                         containerSize: geometry.size
@@ -243,7 +243,7 @@ struct MVDImageExtractionSheet: View {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .frame(width: fit.displayedSize.width, height: fit.displayedSize.height).position(x: fit.imageRect.midX, y: fit.imageRect.midY)
                             .scaleEffect(zoomScale)
                             .offset(pan)
 
