@@ -313,6 +313,7 @@ struct SearchView: View {
     @State private var sourceImages: [UIImage] = []
     @State private var extractedImages: [MVDExtractedTrainingImage] = []
     @State private var showCamera = false
+    @State private var showAppLibrary = false
     @State private var showImageExtractor = false
     @State private var imageStatus = "READY TO SCAN"
     @State private var ocrText = ""
@@ -448,6 +449,13 @@ struct SearchView: View {
                     }
                     .buttonStyle(.bordered)
 
+                    Button { showAppLibrary = true } label: {
+                        Label("LOCAL", systemImage: "folder")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("APP LOCAL GALLERY")
+
                     Button {
                         showImageExtractor = true
                     } label: {
@@ -552,6 +560,16 @@ struct SearchView: View {
             CameraPicker { image in
                 showCamera = false
                 if let image { stageCameraImage(image) }
+            }
+        }
+        .sheet(isPresented: $showAppLibrary) {
+            AppLibraryPicker { image, name in
+                sourceImages = [MVDTouchImageExtractor.prepare(image)]
+                extractedImages = []
+                selectedPhotos = []
+                ocrText = ""
+                imageStatus = "APP LOCAL IMAGE READY — TAP EXTRACT (\(name))"
+                showAppLibrary = false
             }
         }
         .sheet(isPresented: $showImageExtractor) {
@@ -874,6 +892,98 @@ struct TrainingView: View {
             MVDImageExtractionSheet(images: pendingTrainingImages) { results in
                 saveExtractedImages(results)
             }
+        }
+    }
+}
+
+private struct AppLibraryPicker: View {
+    let onSelect: (UIImage, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL] = []
+
+    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if files.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.largeTitle)
+                        Text("No images in SmartLookApp")
+                            .font(.headline)
+                        Text("Copy JPG or PNG aircraft images into SmartLookApp Documents using Apple Devices or the Files app.")
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(files, id: \.path) { file in
+                                Button {
+                                    if let image = UIImage(contentsOfFile: file.path) {
+                                        onSelect(image, file.lastPathComponent)
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        if let image = UIImage(contentsOfFile: file.path) {
+                                            Image(uiImage: image)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(height: 105)
+                                                .clipped()
+                                                .cornerRadius(8)
+                                        } else {
+                                            Color.gray
+                                                .frame(height: 105)
+                                                .cornerRadius(8)
+                                        }
+                                        Text(file.lastPathComponent)
+                                            .font(.caption2)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding()
+                    }
+                }
+            }
+            .navigationTitle("SmartLookApp Library")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .onAppear { files = appImageFiles() }
+    }
+
+    private func appImageFiles() -> [URL] {
+        let fileManager = FileManager.default
+        let roots = [
+            fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0],
+            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        ]
+        let urls = roots.flatMap { root in
+            (fileManager.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            )?.compactMap { $0 as? URL }) ?? []
+        }
+        let imageExtensions = Set(["jpg", "jpeg", "png", "heic"])
+        let unique = Dictionary(uniqueKeysWithValues: urls.compactMap { url -> (String, URL)? in
+            guard imageExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+            let key = url.standardizedFileURL.path
+            return (key, url)
+        })
+        return unique.values.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
         }
     }
 }
