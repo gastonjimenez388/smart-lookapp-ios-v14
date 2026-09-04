@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import Foundation
 
-/// One cropped image produced by the touch extraction flow.
+/// One isolated component produced by the Mobile-SAM touch extraction flow.
 struct MVDExtractedTrainingImage: Identifiable {
     let id = UUID()
     let sourceIndex: Int
@@ -44,42 +44,27 @@ enum MVDTouchImageExtractor {
         )
     }
 
-    static func cropAroundTouch(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
+    static func extractComponentAroundTouch(_ image: UIImage, pixelPoint: CGPoint) async -> UIImage? {
         let source = normalizedImage(image)
         guard let cgImage = source.cgImage else { return nil }
 
-        let width = cgImage.width
-        let height = cgImage.height
-        guard width > 0, height > 0 else { return nil }
+        let width = max(CGFloat(cgImage.width - 1), 1)
+        let height = max(CGFloat(cgImage.height - 1), 1)
+        let normalizedPoint = CGPoint(
+            x: pixelPoint.x.clamped(to: 0...width) / width,
+            y: pixelPoint.y.clamped(to: 0...height) / height
+        )
 
-        let centerX = Int(pixelPoint.x.rounded()).clamped(to: 0...(width - 1))
-        let centerY = Int(pixelPoint.y.rounded()).clamped(to: 0...(height - 1))
-        let halfWidth = max(1, Int(CGFloat(width) * androidCropHalfWidth))
-        let halfHeight = max(1, Int(CGFloat(height) * androidCropHalfHeight))
-
-        // Same bounds as Android OpenCVExtractor.extractComponent().
-        let left = max(centerX - halfWidth, 0)
-        let top = max(centerY - halfHeight, 0)
-        let right = min(centerX + halfWidth, width)
-        let bottom = min(centerY + halfHeight, height)
-        guard right > left, bottom > top else { return nil }
-
-        // Render with UIKit's top-left origin so the crop uses the same
-        // visual coordinate system as the tap, regardless of source metadata.
-        let cropSize = CGSize(width: right - left, height: bottom - top)
-        var format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: cropSize, format: format)
-        return renderer.image { _ in
-            source.draw(
-                in: CGRect(
-                    x: -CGFloat(left),
-                    y: -CGFloat(top),
-                    width: CGFloat(width),
-                    height: CGFloat(height)
+        // Use the same promptable Mobile-SAM encoder/decoder as Android v12.2.
+        // The normalized point comes from the exact displayed-image geometry.
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let isolated = MVDMobileSAM.shared.extract(
+                    source,
+                    normalizedPoint: normalizedPoint
                 )
-            )
+                continuation.resume(returning: isolated)
+            }
         }
     }
 
@@ -270,8 +255,17 @@ struct MVDImageExtractionSheet: View {
                                 pan: pan
                             )
                             selectedPixelPoint = pixelPoint
-                            if let crop = MVDTouchImageExtractor.cropAroundTouch(image, pixelPoint: pixelPoint) {
-                                extractedImages[activeIndex] = crop
+                            let index = activeIndex
+                            Task {
+                                let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
+                                    image,
+                                    pixelPoint: pixelPoint
+                                )
+                                await MainActor.run {
+                                    if let isolated {
+                                        extractedImages[index] = isolated
+                                    }
+                                }
                             }
                         }
                     )
@@ -314,7 +308,7 @@ struct MVDImageExtractionSheet: View {
                             .frame(width: 88, height: 64)
                             .background(Color.black)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                            Text("RECORTE LISTO — \(String(format: "%.0f", extracted.size.width)) × \(String(format: "%.0f", extracted.size.height)) px")
+                            Text("ISOLATED COMPONENT — \(String(format: "%.0f", extracted.size.width)) × \(String(format: "%.0f", extracted.size.height)) px")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                         Spacer()
