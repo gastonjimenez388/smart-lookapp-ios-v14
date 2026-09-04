@@ -416,9 +416,7 @@ final class MVDMobileSAM {
         }
     }
 
-    /// Direct port of SmartSegmentEngine.buildSegmentResult(). It deliberately
-    /// uses the complete thresholded decoder mask, with no heuristic nearby
-    /// component selection that could override the user's point prompt.
+    /// Optimized: single bbox scan + one crop pass. Silhouette on opaque black.
     private func buildSegmentResult(
         maskValues: [Float],
         maskWidth: Int,
@@ -429,91 +427,103 @@ final class MVDMobileSAM {
               let sourcePixels = MVDBitmapUtils.rgbaPixels(source) else { return nil }
         let sourceWidth = source.width
         let sourceHeight = source.height
+        let invScale = 1.0 / max(prep.scale, 0.0001)
+        let offX = prep.offsetX
+        let offY = prep.offsetY
+        let thr = threshold
 
-        func maskValue(_ x: Int, _ y: Int) -> Float {
-            maskValues[y * maskWidth + x]
-        }
-
-        var minX = maskWidth
-        var minY = maskHeight
-        var maxX = 0
-        var maxY = 0
-        for y in 0..<maskHeight {
-            for x in 0..<maskWidth where maskValue(x, y) > threshold {
-                minX = min(minX, x)
-                maxX = max(maxX, x)
-                minY = min(minY, y)
-                maxY = max(maxY, y)
+        // 1) BBox on mask (tight loop, no function calls).
+        var minX = maskWidth, minY = maskHeight, maxX = 0, maxY = 0
+        maskValues.withUnsafeBufferPointer { buf in
+            for y in 0..<maskHeight {
+                let row = y * maskWidth
+                for x in 0..<maskWidth where buf[row + x] > thr {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
             }
         }
         guard minX < maxX, minY < maxY else { return nil }
 
-        func maskToOriginal(_ maskX: Int, _ maskY: Int) -> (Int, Int) {
-            let originalX = Int((CGFloat(maskX - prep.offsetX) / prep.scale))
-                .clamped(to: 0...(sourceWidth - 1))
-            let originalY = Int((CGFloat(maskY - prep.offsetY) / prep.scale))
-                .clamped(to: 0...(sourceHeight - 1))
-            return (originalX, originalY)
-        }
+        let originalLeft = max(0, min(sourceWidth - 1, Int(CGFloat(minX - offX) * invScale)))
+        let originalTop = max(0, min(sourceHeight - 1, Int(CGFloat(minY - offY) * invScale)))
+        let originalRight = max(0, min(sourceWidth - 1, Int(CGFloat(maxX - offX) * invScale)))
+        let originalBottom = max(0, min(sourceHeight - 1, Int(CGFloat(maxY - offY) * invScale)))
+        let cropWidth = max(1, originalRight - originalLeft + 1)
+        let cropHeight = max(1, originalBottom - originalTop + 1)
 
-        let (originalLeft, originalTop) = maskToOriginal(minX, minY)
-        let (originalRight, originalBottom) = maskToOriginal(maxX, maxY)
-        let cropWidth = max(1, originalRight - originalLeft)
-        let cropHeight = max(1, originalBottom - originalTop)
-
-        // Android's mask preview: transparent everywhere, cyan where the
-        // thresholded mask maps back to source pixels.
-        var maskBytes = Array(repeating: UInt8(0), count: sourceWidth * sourceHeight * 4)
-        for y in 0..<maskHeight {
-            for x in 0..<maskWidth where maskValue(x, y) > threshold {
-                let (originalX, originalY) = maskToOriginal(x, y)
-                let index = (originalY * sourceWidth + originalX) * 4
-                maskBytes[index] = 0
-                maskBytes[index + 1] = 180
-                maskBytes[index + 2] = 255
-                maskBytes[index + 3] = 160
+        // 2) Silhouette: black opaque + copy RGB only where mask is on.
+        var extractedBytes = [UInt8](repeating: 0, count: cropWidth * cropHeight * 4)
+        let scale = prep.scale
+        extractedBytes.withUnsafeMutableBufferPointer { out in
+            // Pre-set alpha=255 (opaque black).
+            for i in stride(from: 3, to: out.count, by: 4) {
+                out[i] = 255
             }
-        }
-        guard let maskImage = MVDBitmapUtils.imageFromRGBA(
-            maskBytes,
-            width: sourceWidth,
-            height: sourceHeight
-        ) else { return nil }
-
-        // Android obtains this exact crop from getPixels(), then writes
-        // transparent pixels outside the thresholded mask.
-        var extractedBytes = Array(repeating: UInt8(0), count: cropWidth * cropHeight * 4)
-        for y in 0..<cropHeight {
-            for x in 0..<cropWidth {
-                let sourceX = originalLeft + x
-                let sourceY = originalTop + y
-                let modelX = Int(CGFloat(sourceX) * prep.scale + CGFloat(prep.offsetX))
-                    .clamped(to: 0...(maskWidth - 1))
-                let modelY = Int(CGFloat(sourceY) * prep.scale + CGFloat(prep.offsetY))
-                    .clamped(to: 0...(maskHeight - 1))
-                let destination = (y * cropWidth + x) * 4
-                if maskValue(modelX, modelY) > threshold {
-                    let sourceIndex = (sourceY * sourceWidth + sourceX) * 4
-                    extractedBytes[destination] = sourcePixels[sourceIndex]
-                    extractedBytes[destination + 1] = sourcePixels[sourceIndex + 1]
-                    extractedBytes[destination + 2] = sourcePixels[sourceIndex + 2]
-                    extractedBytes[destination + 3] = 255
+            sourcePixels.withUnsafeBufferPointer { src in
+                maskValues.withUnsafeBufferPointer { mask in
+                    for y in 0..<cropHeight {
+                        let sourceY = originalTop + y
+                        let modelY = min(max(Int(CGFloat(sourceY) * scale + CGFloat(offY)), 0), maskHeight - 1)
+                        let maskRow = modelY * maskWidth
+                        let outRow = y * cropWidth * 4
+                        let srcRow = sourceY * sourceWidth * 4
+                        for x in 0..<cropWidth {
+                            let sourceX = originalLeft + x
+                            let modelX = min(max(Int(CGFloat(sourceX) * scale + CGFloat(offX)), 0), maskWidth - 1)
+                            if mask[maskRow + modelX] > thr {
+                                let s = srcRow + sourceX * 4
+                                let d = outRow + x * 4
+                                out[d] = src[s]
+                                out[d + 1] = src[s + 1]
+                                out[d + 2] = src[s + 2]
+                            }
+                        }
+                    }
                 }
             }
         }
+
         guard let extractedImage = MVDBitmapUtils.imageFromRGBA(
             extractedBytes,
             width: cropWidth,
             height: cropHeight
         ) else { return nil }
 
+        // 3) Lightweight mask preview (only over bbox, not full image).
+        var maskBytes = [UInt8](repeating: 0, count: sourceWidth * sourceHeight * 4)
+        maskBytes.withUnsafeMutableBufferPointer { out in
+            maskValues.withUnsafeBufferPointer { mask in
+                for my in minY...maxY {
+                    let maskRow = my * maskWidth
+                    let oy = max(0, min(sourceHeight - 1, Int(CGFloat(my - offY) * invScale)))
+                    let outRow = oy * sourceWidth * 4
+                    for mx in minX...maxX where mask[maskRow + mx] > thr {
+                        let ox = max(0, min(sourceWidth - 1, Int(CGFloat(mx - offX) * invScale)))
+                        let i = outRow + ox * 4
+                        out[i] = 0
+                        out[i + 1] = 180
+                        out[i + 2] = 255
+                        out[i + 3] = 160
+                    }
+                }
+            }
+        }
+        let maskImage = MVDBitmapUtils.imageFromRGBA(
+            maskBytes,
+            width: sourceWidth,
+            height: sourceHeight
+        ) ?? extractedImage
+
         return MVDSegmentResult(
             maskImage: maskImage,
             extractedImage: extractedImage,
             boundingLeft: originalLeft,
             boundingTop: originalTop,
-            boundingRight: originalRight,
-            boundingBottom: originalBottom
+            boundingRight: originalRight + 1,
+            boundingBottom: originalBottom + 1
         )
     }
 

@@ -50,18 +50,18 @@ enum MVDTouchImageExtractor {
 
         let width = max(CGFloat(cgImage.width - 1), 1)
         let height = max(CGFloat(cgImage.height - 1), 1)
-        let exactPixelPoint = CGPoint(
-            x: pixelPoint.x.clamped(to: 0...width),
-            y: pixelPoint.y.clamped(to: 0...height)
+        let normalizedPoint = CGPoint(
+            x: pixelPoint.x.clamped(to: 0...width) / width,
+            y: pixelPoint.y.clamped(to: 0...height) / height
         )
 
-        // Match Android's SmartSegmentEngine.startSegmentation(source, touchX, touchY):
-        // pass the pixel coordinate directly, without a second normalized transform.
+        // Use the same promptable Mobile-SAM encoder/decoder as Android v12.2.
+        // The normalized point comes from the exact displayed-image geometry.
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let isolated = MVDMobileSAM.shared.extract(
                     source,
-                    pixelPoint: exactPixelPoint
+                    normalizedPoint: normalizedPoint
                 )
                 continuation.resume(returning: isolated)
             }
@@ -153,19 +153,20 @@ struct MVDImageFitGeometry {
         zoomScale: CGFloat,
         pan: CGSize
     ) -> CGPoint {
+        // Undo offset then zoom (anchor = container center, matching scaleEffect + offset).
         let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
-        let translated = CGPoint(x: location.x - pan.width, y: location.y - pan.height)
         let safeZoom = max(zoomScale, 0.0001)
-        let unscaled = CGPoint(
-            x: center.x + ((translated.x - center.x) / safeZoom),
-            y: center.y + ((translated.y - center.y) / safeZoom)
+        let unzoomed = CGPoint(
+            x: center.x + (location.x - pan.width - center.x) / safeZoom,
+            y: center.y + (location.y - pan.height - center.y) / safeZoom
         )
-
-        let imageX = unscaled.x - imageRect.minX
-        let imageY = unscaled.y - imageRect.minY
+        let imageX = unzoomed.x - imageRect.minX
+        let imageY = unzoomed.y - imageRect.minY
+        let px = (imageX / max(imageRect.width, 1)) * imageSize.width
+        let py = (imageY / max(imageRect.height, 1)) * imageSize.height
         return CGPoint(
-            x: (imageX / max(imageRect.width, 1) * max(imageSize.width - 1, 0)).clamped(to: 0...max(imageSize.width - 1, 0)),
-            y: (imageY / max(imageRect.height, 1) * max(imageSize.height - 1, 0)).clamped(to: 0...max(imageSize.height - 1, 0))
+            x: px.clamped(to: 0...max(imageSize.width - 1, 0)),
+            y: py.clamped(to: 0...max(imageSize.height - 1, 0))
         )
     }
 
@@ -240,10 +241,12 @@ struct MVDImageExtractionSheet: View {
                     ZStack {
                         Color.black
 
+                        // Centered Fit image; scale + pan around container center.
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: fit.displayedSize.width, height: fit.displayedSize.height).position(x: fit.imageRect.midX, y: fit.imageRect.midY)
+                            .frame(width: fit.displayedSize.width, height: fit.displayedSize.height)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .scaleEffect(zoomScale)
                             .offset(pan)
 
@@ -286,8 +289,7 @@ struct MVDImageExtractionSheet: View {
                             selectedPixelPoint = pixelPoint
                             let index = activeIndex
 
-                            // Show an immediate, touch-centered fallback while Mobile-SAM runs.
-                            // A successful segmentation replaces it; a failed one leaves it intact.
+                            // Fallback crop while Mobile-SAM runs.
                             if let fallback = MVDTouchImageExtractor.cropAroundTouch(
                                 image,
                                 pixelPoint: pixelPoint
