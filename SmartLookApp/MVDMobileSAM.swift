@@ -192,6 +192,23 @@ final class MVDMobileSAM {
         return startSegmentation(source: source, touchPoint: point)?.extractedImage
     }
 
+    /// Pixel-space entry point matching Android's Bitmap touch coordinates.
+    /// The caller and the model share the same prepared-image coordinate space.
+    func extract(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
+        let normalized = image.normalizedForVision()
+        let source = normalized.downsampled(maxDimension: CGFloat(inputSize))
+        guard let sourceCGImage = source.cgImage,
+              let normalizedCGImage = normalized.cgImage else { return nil }
+        let scaleX = CGFloat(sourceCGImage.width) / CGFloat(max(normalizedCGImage.width, 1))
+        let scaleY = CGFloat(sourceCGImage.height) / CGFloat(max(normalizedCGImage.height, 1))
+        let x = min(max(pixelPoint.x * scaleX, 0), CGFloat(sourceCGImage.width - 1))
+        let y = min(max(pixelPoint.y * scaleY, 0), CGFloat(sourceCGImage.height - 1))
+        return startSegmentation(
+            source: source,
+            touchPoint: MVDTouchPoint(x: Float(x), y: Float(y))
+        )?.extractedImage
+    }
+
     /// Direct pixel-space equivalent of Android's startSegmentation().
     func startSegmentation(source: UIImage, touchPoint: MVDTouchPoint) -> MVDSegmentResult? {
         lock.lock()
