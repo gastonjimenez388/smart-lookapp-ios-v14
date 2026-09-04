@@ -382,3 +382,5 @@ private extension Comparable {
         min(max(self, range.lowerBound), range.upperBound)
     }
 }
+
+// Mobile-SAM extraction path
