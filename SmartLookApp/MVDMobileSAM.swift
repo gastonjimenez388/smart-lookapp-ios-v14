@@ -45,7 +45,7 @@ final class MVDMobileSAM {
         // iPad photos can be 12 MP or larger. Keep the UI's original image
         // untouched, but cap the segmentation working copy so repeated taps
         // do not make the iPad terminate the app under memory pressure.
-        let source = image.downsampled(maxDimension: 1600).normalizedForVision()
+        let source = image.downsampled(maxDimension: 1024).normalizedForVision()
         guard let sourceCGImage = source.cgImage else { return nil }
         let prep = preprocess(source, inputSize: inputSize)
 
@@ -326,3 +326,43 @@ final class MVDMobileSAM {
     }
 }
 
+
+
+// MARK: - Image preparation helpers
+// These helpers are kept beside MobileSAM so the iOS inference path can use
+// the same orientation and maximum working bitmap size as Android v12.3.
+private extension UIImage {
+    func downsampled(maxDimension: CGFloat) -> UIImage {
+        let pixelWidth = max(size.width * scale, 1)
+        let pixelHeight = max(size.height * scale, 1)
+        let longestSide = max(pixelWidth, pixelHeight)
+        guard longestSide > maxDimension else { return self }
+
+        let factor = maxDimension / longestSide
+        let targetSize = CGSize(
+            width: max(1, floor(pixelWidth * factor)),
+            height: max(1, floor(pixelHeight * factor))
+        )
+        var format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+
+    func normalizedForVision() -> UIImage {
+        guard imageOrientation != .up || scale != 1 else { return self }
+
+        let targetSize = CGSize(
+            width: max(size.width * scale, 1),
+            height: max(size.height * scale, 1)
+        )
+        var format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+}
