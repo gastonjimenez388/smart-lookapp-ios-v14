@@ -37,10 +37,10 @@
 		A0000000000000000000001A /* SmartLookAppLogo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = SmartLookAppLogo.png; sourceTree = "<group>"; };
 		A0000000000000000000001B /* MVDMobileSAM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MVDMobileSAM.swift; sourceTree = "<group>"; };
 		A0000000000000000000001C /* MVDOnnxRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MVDOnnxRuntime.swift; sourceTree = "<group>"; };
-		A0000000000000000000001D /* mobile_sam.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = mobile_sam.onnx; sourceTree = "<group>"; };
-		A0000000000000000000001E /* mobile_sam_encoder.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = mobile_sam_encoder.onnx; sourceTree = "<group>"; };
-		A0000000000000000000001F /* mobilenetv2_embedding.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = mobilenetv2_embedding.onnx; sourceTree = "<group>"; };
-		A00000000000000000000021 /* mobilenetv2_embedding.onnx.data */ = {isa = PBXFileReference; lastKnownFileType = file; path = mobilenetv2_embedding.onnx.data; sourceTree = "<group>"; };
+		A0000000000000000000001D /* mobile_sam.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = Models/mobile_sam.onnx; sourceTree = "<group>"; };
+		A0000000000000000000001E /* mobile_sam_encoder.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = Models/mobile_sam_encoder.onnx; sourceTree = "<group>"; };
+		A0000000000000000000001F /* mobilenetv2_embedding.onnx */ = {isa = PBXFileReference; lastKnownFileType = file; path = Models/mobilenetv2_embedding.onnx; sourceTree = "<group>"; };
+		A00000000000000000000021 /* mobilenetv2_embedding.onnx.data */ = {isa = PBXFileReference; lastKnownFileType = file; path = Models/mobilenetv2_embedding.onnx.data; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
