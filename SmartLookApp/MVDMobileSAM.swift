@@ -391,18 +391,19 @@ final class MVDMobileSAM {
             }) ?? names.sorted().first,
                   let maskValue = outputs[maskName] else { return nil }
 
-            previousMask = maskValue
+            // Keep the previous mask only for an explicit multi-point refinement.
+            // A new single-point extraction must not retain the prior decoder output.
+            previousMask = usePreviousMask ? maskValue : nil
             let data = try maskValue.tensorData()
             let shape = try maskValue.tensorTypeAndShapeInfo().shape.map { $0.intValue }
             guard shape.count >= 2 else { return nil }
             let maskHeight = shape[shape.count - 2]
             let maskWidth = shape[shape.count - 1]
             guard maskWidth > 0, maskHeight > 0 else { return nil }
-            let pointer = data.bytes.assumingMemoryBound(to: Float.self)
-            let values = Array(UnsafeBufferPointer<Float>(
-                start: pointer,
-                count: data.length / MemoryLayout<Float>.size
-            ))
+            guard data.length % MemoryLayout<Float>.size == 0 else { return nil }
+            let values = data.withUnsafeBytes { rawBuffer -> [Float] in
+                Array(rawBuffer.bindMemory(to: Float.self))
+            }
             guard values.count >= maskWidth * maskHeight else { return nil }
             return buildSegmentResult(
                 maskValues: values,

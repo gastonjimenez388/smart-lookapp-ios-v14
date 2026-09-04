@@ -215,6 +215,7 @@ struct MVDImageExtractionSheet: View {
     @State private var pan: CGSize = .zero
     @State private var committedPan: CGSize = .zero
     @State private var isSegmenting = false
+    @State private var extractionRequestID = UUID()
 
     private let maxZoom: CGFloat = 12
 
@@ -288,6 +289,8 @@ struct MVDImageExtractionSheet: View {
                             )
                             selectedPixelPoint = pixelPoint
                             let index = activeIndex
+                            let requestID = UUID()
+                            extractionRequestID = requestID
 
                             // Fallback crop while Mobile-SAM runs.
                             if let fallback = MVDTouchImageExtractor.cropAroundTouch(
@@ -304,6 +307,7 @@ struct MVDImageExtractionSheet: View {
                                     pixelPoint: pixelPoint
                                 )
                                 await MainActor.run {
+                                    guard extractionRequestID == requestID else { return }
                                     if let isolated {
                                         extractedImages[index] = isolated
                                     }
@@ -341,14 +345,14 @@ struct MVDImageExtractionSheet: View {
                             }
                     )
                 }
-                .frame(minHeight: 260)
+                .frame(minHeight: 430)
 
                 if let extracted = extractedImages[activeIndex] {
                     HStack(spacing: 10) {
                         Image(uiImage: extracted)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: 88, height: 64)
+                            .frame(width: 180, height: 140)
                             .background(Color.black)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             Text("ISOLATED COMPONENT — \(String(format: "%.0f", extracted.size.width)) × \(String(format: "%.0f", extracted.size.height)) px")
