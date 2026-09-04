@@ -199,6 +199,7 @@ struct MVDImageExtractionSheet: View {
     @State private var baseZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var committedPan: CGSize = .zero
+    @State private var isProcessing = false
 
     private let maxZoom: CGFloat = 12
 
@@ -216,7 +217,7 @@ struct MVDImageExtractionSheet: View {
                     .multilineTextAlignment(.center)
 
                 GeometryReader { geometry in
-                    let image = MVDTouchImageExtractor.normalized(images[activeIndex])
+                    let image = MVDTouchImageExtractor.prepare(images[activeIndex])
                     let fit = MVDTouchImageExtractor.fitGeometry(
                         image: image,
                         containerSize: geometry.size
@@ -233,22 +234,36 @@ struct MVDImageExtractionSheet: View {
                             .offset(pan)
 
                         if let selectedPixelPoint {
-                            let cropRect = MVDTouchImageExtractor.cropRectAroundTouch(
-                                image,
-                                pixelPoint: selectedPixelPoint
+                            let markerRect = fit.displayRect(
+                                for: CGRect(
+                                    x: selectedPixelPoint.x,
+                                    y: selectedPixelPoint.y,
+                                    width: 0,
+                                    height: 0
+                                ),
+                                zoomScale: zoomScale,
+                                pan: pan
                             )
-                            Rectangle()
+                            Circle()
                                 .stroke(Color.cyan, lineWidth: 2)
-                                .frame(width: fit.displayRect(for: cropRect, zoomScale: zoomScale, pan: pan).width,
-                                       height: fit.displayRect(for: cropRect, zoomScale: zoomScale, pan: pan).height)
-                                .position(x: fit.displayRect(for: cropRect, zoomScale: zoomScale, pan: pan).midX,
-                                          y: fit.displayRect(for: cropRect, zoomScale: zoomScale, pan: pan).midY)
+                                .frame(width: 28, height: 28)
+                                .position(x: markerRect.midX, y: markerRect.midY)
                         }
-                    }
+
+                        if isProcessing {
+                            ProgressView("IDENTIFICANDO COMPONENTE…")
+                                .tint(.blue)
+                                .padding(12)
+                                .background(.ultraThinMaterial)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .allowsHitTesting(false)
+                        }
+
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
                     .simultaneousGesture(
                         SpatialTapGesture().onEnded { value in
+                            guard !isProcessing else { return }
                             let pixelPoint = fit.pixelPoint(
                                 for: value.location,
                                 zoomScale: zoomScale,
@@ -256,6 +271,8 @@ struct MVDImageExtractionSheet: View {
                             )
                             selectedPixelPoint = pixelPoint
                             let index = activeIndex
+                            isProcessing = true
+
                             Task {
                                 let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
                                     image,
@@ -265,6 +282,7 @@ struct MVDImageExtractionSheet: View {
                                     if let isolated {
                                         extractedImages[index] = isolated
                                     }
+                                    isProcessing = false
                                 }
                             }
                         }
@@ -322,13 +340,13 @@ struct MVDImageExtractionSheet: View {
                 if images.count > 1 {
                     HStack {
                         Button("ANTERIOR") { move(by: -1) }
-                            .disabled(activeIndex == 0)
+                            .disabled(isProcessing || activeIndex == 0)
                         Spacer()
                         Text("IMAGEN \(activeIndex + 1) / \(images.count)")
                             .font(.caption.weight(.bold))
                         Spacer()
                         Button("SIGUIENTE") { move(by: 1) }
-                            .disabled(activeIndex == images.count - 1)
+                            .disabled(isProcessing || activeIndex == images.count - 1)
                     }
                 }
 
