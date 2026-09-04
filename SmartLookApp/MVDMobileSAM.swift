@@ -401,7 +401,8 @@ final class MVDMobileSAM {
             let maskWidth = shape[shape.count - 1]
             guard maskWidth > 0, maskHeight > 0 else { return nil }
             guard data.length % MemoryLayout<Float>.size == 0 else { return nil }
-            let values = data.withUnsafeBytes { rawBuffer -> [Float] in
+            let immutableData = Data(bytes: data.mutableBytes, count: data.length)
+            let values = immutableData.withUnsafeBytes { rawBuffer -> [Float] in
                 Array(rawBuffer.bindMemory(to: Float.self))
             }
             guard values.count >= maskWidth * maskHeight else { return nil }
