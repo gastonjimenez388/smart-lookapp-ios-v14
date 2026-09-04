@@ -63,8 +63,17 @@ final class MVDMobileSAM {
             guard let encoderOutputName = encoderOutputNames.sorted().first(where: { $0.lowercased().contains("embedding") }) ?? encoderOutputNames.sorted().first,
                   let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
-            let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
-            let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+            // The UI reports UIKit top-left coordinates. The Core Graphics
+            // raster used by this ONNX path is rotated 180° relative to that
+            // display coordinate system, so compensate once at the model
+            // boundary. This keeps the positive point aligned with Android's
+            // Bitmap point-prompt without changing the displayed image.
+            let modelNormalizedPoint = CGPoint(
+                x: 1 - min(max(normalizedPoint.x, 0), 1),
+                y: 1 - min(max(normalizedPoint.y, 0), 1)
+            )
+            let modelX = min(max(modelNormalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
+            let modelY = min(max(modelNormalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
 
             let pointCoords = try makeTensor(
                 values: [Float(modelX), Float(modelY)],
@@ -125,7 +134,7 @@ final class MVDMobileSAM {
                 maskHeight: maskHeight,
                 source: sourceCGImage,
                 prep: prep,
-                normalizedPoint: normalizedPoint
+                normalizedPoint: modelNormalizedPoint
             )
         } catch {
             print("MobileSAM inference error: \(error.localizedDescription)")
