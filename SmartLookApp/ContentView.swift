@@ -460,7 +460,7 @@ struct SearchView: View {
                 }
                 Text(imageStatus)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(sourceImages.isEmpty ? .secondary : .green)
+                    .foregroundStyle(sourceImages.isEmpty ? Color.secondary : Color.green)
 
                 Button {
                     showCmmLocation = true
