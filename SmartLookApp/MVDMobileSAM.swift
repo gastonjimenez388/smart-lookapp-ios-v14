@@ -100,7 +100,7 @@ enum MVDBitmapUtils {
     static func imageFromRGBA(_ bytes: [UInt8], width: Int, height: Int) -> UIImage? {
         guard width > 0, height > 0, bytes.count >= width * height * 4,
               let provider = CGDataProvider(data: Data(bytes) as CFData),
-              let image = CGImage(
+              let cgImage = CGImage(
                   width: width,
                   height: height,
                   bitsPerComponent: 8,
@@ -113,7 +113,15 @@ enum MVDBitmapUtils {
                   shouldInterpolate: false,
                   intent: .defaultIntent
               ) else { return nil }
-        return UIImage(cgImage: image, scale: 1, orientation: .up)
+        // Force upright orientation via UIGraphics (avoids inverted display).
+        var format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = false
+        let size = CGSize(width: width, height: height)
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+                .draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 }
 
