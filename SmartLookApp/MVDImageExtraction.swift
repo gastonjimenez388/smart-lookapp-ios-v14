@@ -9,8 +9,7 @@ struct MVDExtractedTrainingImage: Identifiable {
     let image: UIImage
 }
 
-/// Image preparation and coordinate conversion shared by the iOS training UI.
-/// Mirrors Android ContentScale.Fit: letterbox, then map touch → bitmap pixels.
+/// Image preparation shared by the iOS training UI.
 enum MVDTouchImageExtractor {
     static let androidSafeBitmapSize: CGFloat = 1024
     private static let androidCropHalfWidth: CGFloat = 0.35
@@ -31,18 +30,6 @@ enum MVDTouchImageExtractor {
         return rendered(normalized, pixelSize: CGSize(width: pixelWidth * scale, height: pixelHeight * scale))
     }
 
-    static func normalized(_ image: UIImage) -> UIImage {
-        normalizedImage(image)
-    }
-
-    static func fitGeometry(image: UIImage, containerSize: CGSize) -> MVDImageFitGeometry {
-        MVDImageFitGeometry(
-            imageSize: pixelSize(of: image),
-            containerSize: containerSize
-        )
-    }
-
-    /// Pixel-space path matching Android startSegmentation(source, touchX, touchY).
     static func extractComponentAroundTouch(_ image: UIImage, pixelPoint: CGPoint) async -> UIImage? {
         let source = normalizedImage(image)
         return await withCheckedContinuation { continuation in
@@ -79,14 +66,14 @@ enum MVDTouchImageExtractor {
         return CGRect(x: left, y: top, width: max(right - left, 1), height: max(bottom - top, 1))
     }
 
-    private static func pixelSize(of image: UIImage) -> CGSize {
+    static func pixelSize(of image: UIImage) -> CGSize {
         if let cgImage = image.cgImage {
             return CGSize(width: cgImage.width, height: cgImage.height)
         }
         return CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
     }
 
-    private static func normalizedImage(_ image: UIImage) -> UIImage {
+    static func normalizedImage(_ image: UIImage) -> UIImage {
         let alreadyNormalized = image.imageOrientation == .up && image.scale == 1
         if alreadyNormalized { return image }
         let orientedSize = CGSize(
@@ -107,85 +94,107 @@ enum MVDTouchImageExtractor {
     }
 }
 
-struct MVDImageFitGeometry {
-    let imageSize: CGSize
-    let containerSize: CGSize
+// MARK: - UIKit image view: pixel-accurate tap (same idea as Android ImageView + OnTouch)
 
-    var scale: CGFloat {
-        guard imageSize.width > 0, imageSize.height > 0,
-              containerSize.width > 0, containerSize.height > 0 else { return 1 }
-        return min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+struct MVDTappableImageView: UIViewRepresentable {
+    let image: UIImage
+    let zoomScale: CGFloat
+    let pan: CGSize
+    var onTapPixel: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> MVDImageTouchView {
+        let view = MVDImageTouchView()
+        view.isUserInteractionEnabled = true
+        view.backgroundColor = .black
+        view.clipsToBounds = true
+        view.onTapPixel = onTapPixel
+        view.image = image
+        view.zoomScale = zoomScale
+        view.panOffset = pan
+        return view
     }
 
-    var displayedSize: CGSize {
-        CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-    }
-
-    /// Exact letterboxed rect of the image inside the container (ContentScale.Fit).
-    var imageRect: CGRect {
-        CGRect(
-            x: (containerSize.width - displayedSize.width) / 2,
-            y: (containerSize.height - displayedSize.height) / 2,
-            width: displayedSize.width,
-            height: displayedSize.height
-        )
-    }
-
-    /// Touch → bitmap pixel. Undoes pan then zoom (anchor = container center).
-    func pixelPoint(
-        for location: CGPoint,
-        zoomScale: CGFloat,
-        pan: CGSize
-    ) -> CGPoint {
-        let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
-        let safeZoom = max(zoomScale, 0.0001)
-        // 1) remove pan  2) un-zoom around center
-        let unzoomed = CGPoint(
-            x: center.x + (location.x - pan.width - center.x) / safeZoom,
-            y: center.y + (location.y - pan.height - center.y) / safeZoom
-        )
-        // 3) map from letterboxed imageRect → pixel space
-        let localX = unzoomed.x - imageRect.minX
-        let localY = unzoomed.y - imageRect.minY
-        let px = (localX / max(imageRect.width, 1)) * imageSize.width
-        let py = (localY / max(imageRect.height, 1)) * imageSize.height
-        return CGPoint(
-            x: px.clamped(to: 0...max(imageSize.width - 1, 0)),
-            y: py.clamped(to: 0...max(imageSize.height - 1, 0))
-        )
-    }
-
-    func displayRect(
-        for pixelRect: CGRect,
-        zoomScale: CGFloat,
-        pan: CGSize
-    ) -> CGRect {
-        let base = CGRect(
-            x: imageRect.minX + pixelRect.minX / max(imageSize.width, 1) * imageRect.width,
-            y: imageRect.minY + pixelRect.minY / max(imageSize.height, 1) * imageRect.height,
-            width: pixelRect.width / max(imageSize.width, 1) * imageRect.width,
-            height: pixelRect.height / max(imageSize.height, 1) * imageRect.height
-        )
-        let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
-        return CGRect(
-            x: center.x + (base.minX - center.x) * zoomScale + pan.width,
-            y: center.y + (base.minY - center.y) * zoomScale + pan.height,
-            width: base.width * zoomScale,
-            height: base.height * zoomScale
-        )
-    }
-
-    func clampedPan(_ pan: CGSize, zoomScale: CGFloat) -> CGSize {
-        let maxX = max((displayedSize.width * zoomScale - displayedSize.width) / 2, 0)
-        let maxY = max((displayedSize.height * zoomScale - displayedSize.height) / 2, 0)
-        return CGSize(
-            width: pan.width.clamped(to: -maxX...maxX),
-            height: pan.height.clamped(to: -maxY...maxY)
-        )
+    func updateUIView(_ uiView: MVDImageTouchView, context: Context) {
+        uiView.image = image
+        uiView.zoomScale = zoomScale
+        uiView.panOffset = pan
+        uiView.onTapPixel = onTapPixel
+        uiView.setNeedsDisplay()
     }
 }
 
-/// Full-screen touch extraction sheet. Tap the exact component to isolate it.
+final class MVDImageTouchView: UIView {
+    var image: UIImage? { didSet { setNeedsDisplay() } }
+    var zoomScale: CGFloat = 1
+    var panOffset: CGSize = .zero
+    var onTapPixel: ((CGPoint) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func fitRect(in bounds: CGRect, imageSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else {
+            return .zero
+        }
+        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(
+            x: (bounds.width - w) / 2,
+            y: (bounds.height - h) / 2,
+            width: w,
+            height: h
+        )
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let image else { return }
+        let pixelSize = MVDTouchImageExtractor.pixelSize(of: image)
+        let base = fitRect(in: bounds, imageSize: pixelSize)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let scaled = CGRect(
+            x: center.x + (base.minX - center.x) * zoomScale + panOffset.width,
+            y: center.y + (base.minY - center.y) * zoomScale + panOffset.height,
+            width: base.width * zoomScale,
+            height: base.height * zoomScale
+        )
+        image.draw(in: scaled)
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard let image else { return }
+        let location = gesture.location(in: self)
+        let pixelSize = MVDTouchImageExtractor.pixelSize(of: image)
+        let base = fitRect(in: bounds, imageSize: pixelSize)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let safeZoom = max(zoomScale, 0.0001)
+
+        let unzoomed = CGPoint(
+            x: center.x + (location.x - panOffset.width - center.x) / safeZoom,
+            y: center.y + (location.y - panOffset.height - center.y) / safeZoom
+        )
+
+        let localX = unzoomed.x - base.minX
+        let localY = unzoomed.y - base.minY
+        guard localX >= 0, localY >= 0, localX <= base.width, localY <= base.height else { return }
+
+        let px = (localX / max(base.width, 1)) * pixelSize.width
+        let py = (localY / max(base.height, 1)) * pixelSize.height
+        let point = CGPoint(
+            x: min(max(px, 0), pixelSize.width - 1),
+            y: min(max(py, 0), pixelSize.height - 1)
+        )
+        onTapPixel?(point)
+    }
+}
+
+// MARK: - Sheet
+
 struct MVDImageExtractionSheet: View {
     let images: [UIImage]
     let onFinish: ([MVDExtractedTrainingImage]) -> Void
@@ -210,40 +219,36 @@ struct MVDImageExtractionSheet: View {
                     .foregroundStyle(.blue)
                     .multilineTextAlignment(.center)
 
-                Text("Tocá solo el objeto (roller, actuador, brazo…). Zoom si hace falta.")
+                Text("Tocá solo el objeto. Usá zoom si hace falta.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
 
                 GeometryReader { geometry in
                     let image = MVDTouchImageExtractor.prepare(images[activeIndex])
-                    let fit = MVDTouchImageExtractor.fitGeometry(
-                        image: image,
-                        containerSize: geometry.size
-                    )
+                    let pixelSize = MVDTouchImageExtractor.pixelSize(of: image)
 
                     ZStack {
-                        Color.black
-
-                        // Image fills letterbox rect exactly; scale+pan around center.
-                        Image(uiImage: image)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: fit.displayedSize.width, height: fit.displayedSize.height)
-                            .position(x: fit.imageRect.midX, y: fit.imageRect.midY)
-                            .scaleEffect(zoomScale, anchor: .center)
-                            .offset(pan)
+                        MVDTappableImageView(
+                            image: image,
+                            zoomScale: zoomScale,
+                            pan: pan,
+                            onTapPixel: { pixelPoint in
+                                handleTap(pixelPoint: pixelPoint, image: image)
+                            }
+                        )
+                        .frame(width: geometry.size.width, height: geometry.size.height)
 
                         if let selectedPixelPoint {
-                            let markerRect = fit.displayRect(
-                                for: CGRect(x: selectedPixelPoint.x, y: selectedPixelPoint.y, width: 0, height: 0),
-                                zoomScale: zoomScale,
-                                pan: pan
+                            let marker = markerPosition(
+                                pixel: selectedPixelPoint,
+                                pixelSize: pixelSize,
+                                container: geometry.size
                             )
                             Circle()
                                 .stroke(Color.cyan, lineWidth: 2)
                                 .frame(width: 28, height: 28)
-                                .position(x: markerRect.midX, y: markerRect.midY)
+                                .position(marker)
                                 .allowsHitTesting(false)
                         }
 
@@ -256,49 +261,15 @@ struct MVDImageExtractionSheet: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .contentShape(Rectangle())
                     .gesture(
-                        SpatialTapGesture()
-                            .onEnded { value in
-                                guard !isSegmenting else { return }
-                                let pixelPoint = fit.pixelPoint(
-                                    for: value.location,
-                                    zoomScale: zoomScale,
-                                    pan: pan
-                                )
-                                selectedPixelPoint = pixelPoint
-                                let index = activeIndex
-
-                                if let fallback = MVDTouchImageExtractor.cropAroundTouch(image, pixelPoint: pixelPoint) {
-                                    extractedImages[index] = fallback
-                                }
-                                isSegmenting = true
-
-                                Task {
-                                    let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
-                                        image,
-                                        pixelPoint: pixelPoint
-                                    )
-                                    await MainActor.run {
-                                        if let isolated {
-                                            extractedImages[index] = isolated
-                                        }
-                                        isSegmenting = false
-                                    }
-                                }
-                            }
-                    )
-                    .simultaneousGesture(
                         MagnificationGesture()
                             .onChanged { value in
                                 zoomScale = (baseZoom * value).clamped(to: 1...maxZoom)
-                                pan = fit.clampedPan(pan, zoomScale: zoomScale)
                             }
                             .onEnded { _ in
                                 baseZoom = zoomScale
-                                committedPan = fit.clampedPan(committedPan, zoomScale: zoomScale)
+                                committedPan = clampedPan(committedPan, zoom: zoomScale, imageSize: pixelSize, container: geometry.size)
                                 pan = committedPan
                             }
                     )
@@ -306,12 +277,14 @@ struct MVDImageExtractionSheet: View {
                         DragGesture(minimumDistance: 8)
                             .onChanged { value in
                                 guard zoomScale > 1 else { return }
-                                pan = fit.clampedPan(
+                                pan = clampedPan(
                                     CGSize(
                                         width: committedPan.width + value.translation.width,
                                         height: committedPan.height + value.translation.height
                                     ),
-                                    zoomScale: zoomScale
+                                    zoom: zoomScale,
+                                    imageSize: pixelSize,
+                                    container: geometry.size
                                 )
                             }
                             .onEnded { _ in
@@ -378,6 +351,58 @@ struct MVDImageExtractionSheet: View {
                 }
             }
         }
+    }
+
+    private func handleTap(pixelPoint: CGPoint, image: UIImage) {
+        guard !isSegmenting else { return }
+        selectedPixelPoint = pixelPoint
+        let index = activeIndex
+
+        if let fallback = MVDTouchImageExtractor.cropAroundTouch(image, pixelPoint: pixelPoint) {
+            extractedImages[index] = fallback
+        }
+        isSegmenting = true
+
+        Task {
+            let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
+                image,
+                pixelPoint: pixelPoint
+            )
+            await MainActor.run {
+                if let isolated {
+                    extractedImages[index] = isolated
+                }
+                isSegmenting = false
+            }
+        }
+    }
+
+    private func markerPosition(pixel: CGPoint, pixelSize: CGSize, container: CGSize) -> CGPoint {
+        let scale = min(container.width / max(pixelSize.width, 1), container.height / max(pixelSize.height, 1))
+        let dw = pixelSize.width * scale
+        let dh = pixelSize.height * scale
+        let origin = CGPoint(x: (container.width - dw) / 2, y: (container.height - dh) / 2)
+        let base = CGPoint(
+            x: origin.x + (pixel.x / max(pixelSize.width, 1)) * dw,
+            y: origin.y + (pixel.y / max(pixelSize.height, 1)) * dh
+        )
+        let center = CGPoint(x: container.width / 2, y: container.height / 2)
+        return CGPoint(
+            x: center.x + (base.x - center.x) * zoomScale + pan.width,
+            y: center.y + (base.y - center.y) * zoomScale + pan.height
+        )
+    }
+
+    private func clampedPan(_ pan: CGSize, zoom: CGFloat, imageSize: CGSize, container: CGSize) -> CGSize {
+        let scale = min(container.width / max(imageSize.width, 1), container.height / max(imageSize.height, 1))
+        let dw = imageSize.width * scale
+        let dh = imageSize.height * scale
+        let maxX = max((dw * zoom - dw) / 2, 0)
+        let maxY = max((dh * zoom - dh) / 2, 0)
+        return CGSize(
+            width: pan.width.clamped(to: -maxX...maxX),
+            height: pan.height.clamped(to: -maxY...maxY)
+        )
     }
 
     private func move(by delta: Int) {
