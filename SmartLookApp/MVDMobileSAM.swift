@@ -184,7 +184,7 @@ final class MVDMobileSAM {
             )
             print("MobileSAM encoder and decoder loaded")
         } catch {
-            print("MobileSAM load error: (error.localizedDescription)")
+            print("MobileSAM load error: \(error.localizedDescription)")
         }
     }
 
@@ -339,7 +339,7 @@ final class MVDMobileSAM {
             guard let name else { return nil }
             return outputs[name]
         } catch {
-            print("MobileSAM encoder error: (error.localizedDescription)")
+            print("MobileSAM encoder error: \(error.localizedDescription)")
             return nil
         }
     }
@@ -375,6 +375,11 @@ final class MVDMobileSAM {
                 values: [usePreviousMask ? Float(1) : Float(0)],
                 shape: [1]
             )
+            // MobileSAM's decoder resizes its "masks" output to exactly this
+            // size (see the Resize node feeding the "masks" output in the
+            // graph) — this must stay inputSize x inputSize because every
+            // downstream coordinate (prep.scale/offsetX/offsetY) is expressed
+            // in that same 1024x1024 padded space.
             let originalSize = try makeTensor(
                 values: [Float(inputSize), Float(inputSize)],
                 shape: [2]
@@ -393,12 +398,39 @@ final class MVDMobileSAM {
                 outputNames: Set(names),
                 runOptions: nil
             )
-            guard let maskName = names.sorted().first(where: { name in
+
+            // IMPORTANT: MobileSAM's decoder graph exposes three outputs —
+            // "masks" (already resized to orig_im_size, i.e. 1024x1024 here),
+            // "iou_predictions" ([N,4], confidence per candidate mask), and
+            // "low_res_masks" (the raw, UN-resized 256x256 mask).
+            //
+            // The previous heuristic picked whichever output name sorted
+            // first alphabetically among outputs whose last two dimensions
+            // were >= 32. Alphabetically "low_res_masks" sorts before
+            // "masks", so it silently picked the 256x256 RAW mask instead of
+            // the 1024x1024 resized one — while every coordinate below
+            // (prep.scale/offsetX/offsetY) assumes 1024x1024 space. That 4x
+            // scale mismatch is exactly what made the extracted crop land on
+            // a different part of the image than the tap. Android never hits
+            // this because Kotlin's `result.get(0)` grabs the decoder's
+            // first declared output, which is "masks" by construction.
+            //
+            // Fix: ask for "masks" by name explicitly. Only fall back to the
+            // old shape-based guess if a differently-exported model doesn't
+            // have that exact output name.
+            let maskName: String
+            if names.contains("masks") {
+                maskName = "masks"
+            } else if let guessed = names.sorted().first(where: { name in
                 guard let value = outputs[name],
                       let shape = try? value.tensorTypeAndShapeInfo().shape.map({ $0.intValue }) else { return false }
                 return shape.count >= 2 && (shape.last ?? 0) >= 32 && (shape[shape.count - 2] >= 32)
-            }) ?? names.sorted().first,
-                  let maskValue = outputs[maskName] else { return nil }
+            }) {
+                maskName = guessed
+            } else {
+                return nil
+            }
+            guard let maskValue = outputs[maskName] else { return nil }
 
             previousMask = maskValue
             let data = try maskValue.tensorData()
@@ -420,7 +452,7 @@ final class MVDMobileSAM {
                 prep: prep
             )
         } catch {
-            print("MobileSAM decoder error: (error.localizedDescription)")
+            print("MobileSAM decoder error: \(error.localizedDescription)")
             return nil
         }
     }
