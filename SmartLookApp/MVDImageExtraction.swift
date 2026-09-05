@@ -10,8 +10,7 @@ struct MVDExtractedTrainingImage: Identifiable {
 }
 
 /// Image preparation and coordinate conversion shared by the iOS training UI.
-/// The math intentionally mirrors Android v12.2's ContentScale.Fit path:
-/// remove pan, remove centered zoom, remove letterboxing, then map to bitmap.
+/// Mirrors Android ContentScale.Fit: letterbox, then map touch → bitmap pixels.
 enum MVDTouchImageExtractor {
     static let androidSafeBitmapSize: CGFloat = 1024
     private static let androidCropHalfWidth: CGFloat = 0.35
@@ -28,7 +27,6 @@ enum MVDTouchImageExtractor {
                 androidSafeBitmapSize / max(pixelHeight, 1)
             )
         )
-
         guard scale < 1 else { return normalized }
         return rendered(normalized, pixelSize: CGSize(width: pixelWidth * scale, height: pixelHeight * scale))
     }
@@ -44,36 +42,20 @@ enum MVDTouchImageExtractor {
         )
     }
 
+    /// Pixel-space path matching Android startSegmentation(source, touchX, touchY).
     static func extractComponentAroundTouch(_ image: UIImage, pixelPoint: CGPoint) async -> UIImage? {
         let source = normalizedImage(image)
-        guard let cgImage = source.cgImage else { return nil }
-
-        let width = max(CGFloat(cgImage.width - 1), 1)
-        let height = max(CGFloat(cgImage.height - 1), 1)
-        let normalizedPoint = CGPoint(
-            x: pixelPoint.x.clamped(to: 0...width) / width,
-            y: pixelPoint.y.clamped(to: 0...height) / height
-        )
-
-        // Use the same promptable Mobile-SAM encoder/decoder as Android v12.2.
-        // The normalized point comes from the exact displayed-image geometry.
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let isolated = MVDMobileSAM.shared.extract(
-                    source,
-                    normalizedPoint: normalizedPoint
-                )
+                let isolated = MVDMobileSAM.shared.extract(source, pixelPoint: pixelPoint)
                 continuation.resume(returning: isolated)
             }
         }
     }
 
-    /// Returns the immediate fixed-box fallback shown while Mobile-SAM is running.
-    /// If inference fails, this image remains available instead of leaving the result empty.
     static func cropAroundTouch(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
         let source = normalizedImage(image)
         guard let cgImage = source.cgImage else { return nil }
-
         let bounds = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
         let cropRect = cropRectAroundTouch(source, pixelPoint: pixelPoint).intersection(bounds).integral
         guard cropRect.width > 0, cropRect.height > 0, let cropped = cgImage.cropping(to: cropRect) else {
@@ -139,6 +121,7 @@ struct MVDImageFitGeometry {
         CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
     }
 
+    /// Exact letterboxed rect of the image inside the container (ContentScale.Fit).
     var imageRect: CGRect {
         CGRect(
             x: (containerSize.width - displayedSize.width) / 2,
@@ -148,22 +131,24 @@ struct MVDImageFitGeometry {
         )
     }
 
+    /// Touch → bitmap pixel. Undoes pan then zoom (anchor = container center).
     func pixelPoint(
         for location: CGPoint,
         zoomScale: CGFloat,
         pan: CGSize
     ) -> CGPoint {
-        // Undo offset then zoom (anchor = container center, matching scaleEffect + offset).
         let center = CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
         let safeZoom = max(zoomScale, 0.0001)
+        // 1) remove pan  2) un-zoom around center
         let unzoomed = CGPoint(
             x: center.x + (location.x - pan.width - center.x) / safeZoom,
             y: center.y + (location.y - pan.height - center.y) / safeZoom
         )
-        let imageX = unzoomed.x - imageRect.minX
-        let imageY = unzoomed.y - imageRect.minY
-        let px = (imageX / max(imageRect.width, 1)) * imageSize.width
-        let py = (imageY / max(imageRect.height, 1)) * imageSize.height
+        // 3) map from letterboxed imageRect → pixel space
+        let localX = unzoomed.x - imageRect.minX
+        let localY = unzoomed.y - imageRect.minY
+        let px = (localX / max(imageRect.width, 1)) * imageSize.width
+        let py = (localY / max(imageRect.height, 1)) * imageSize.height
         return CGPoint(
             x: px.clamped(to: 0...max(imageSize.width - 1, 0)),
             y: py.clamped(to: 0...max(imageSize.height - 1, 0))
@@ -200,8 +185,7 @@ struct MVDImageFitGeometry {
     }
 }
 
-/// Full-screen touch extraction sheet used by the training flow.
-/// A crop is generated only after the user taps the component in the image.
+/// Full-screen touch extraction sheet. Tap the exact component to isolate it.
 struct MVDImageExtractionSheet: View {
     let images: [UIImage]
     let onFinish: ([MVDExtractedTrainingImage]) -> Void
@@ -215,7 +199,6 @@ struct MVDImageExtractionSheet: View {
     @State private var pan: CGSize = .zero
     @State private var committedPan: CGSize = .zero
     @State private var isSegmenting = false
-    @State private var extractionRequestID = UUID()
 
     private let maxZoom: CGFloat = 12
 
@@ -227,7 +210,7 @@ struct MVDImageExtractionSheet: View {
                     .foregroundStyle(.blue)
                     .multilineTextAlignment(.center)
 
-                Text("La coordenada se convierte sobre la imagen real, respetando Fit, zoom y desplazamiento.")
+                Text("Tocá solo el objeto (roller, actuador, brazo…). Zoom si hace falta.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -242,23 +225,18 @@ struct MVDImageExtractionSheet: View {
                     ZStack {
                         Color.black
 
-                        // Centered Fit image; scale + pan around container center.
+                        // Image fills letterbox rect exactly; scale+pan around center.
                         Image(uiImage: image)
                             .resizable()
-                            .scaledToFit()
+                            .interpolation(.high)
                             .frame(width: fit.displayedSize.width, height: fit.displayedSize.height)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .scaleEffect(zoomScale)
+                            .position(x: fit.imageRect.midX, y: fit.imageRect.midY)
+                            .scaleEffect(zoomScale, anchor: .center)
                             .offset(pan)
 
                         if let selectedPixelPoint {
                             let markerRect = fit.displayRect(
-                                for: CGRect(
-                                    x: selectedPixelPoint.x,
-                                    y: selectedPixelPoint.y,
-                                    width: 0,
-                                    height: 0
-                                ),
+                                for: CGRect(x: selectedPixelPoint.x, y: selectedPixelPoint.y, width: 0, height: 0),
                                 zoomScale: zoomScale,
                                 pan: pan
                             )
@@ -266,6 +244,7 @@ struct MVDImageExtractionSheet: View {
                                 .stroke(Color.cyan, lineWidth: 2)
                                 .frame(width: 28, height: 28)
                                 .position(x: markerRect.midX, y: markerRect.midY)
+                                .allowsHitTesting(false)
                         }
 
                         if isSegmenting {
@@ -277,44 +256,39 @@ struct MVDImageExtractionSheet: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
-                    .simultaneousGesture(
-                        SpatialTapGesture().onEnded { value in
-                            guard !isSegmenting else { return }
-                            let pixelPoint = fit.pixelPoint(
-                                for: value.location,
-                                zoomScale: zoomScale,
-                                pan: pan
-                            )
-                            selectedPixelPoint = pixelPoint
-                            let index = activeIndex
-                            let requestID = UUID()
-                            extractionRequestID = requestID
-
-                            // Fallback crop while Mobile-SAM runs.
-                            if let fallback = MVDTouchImageExtractor.cropAroundTouch(
-                                image,
-                                pixelPoint: pixelPoint
-                            ) {
-                                extractedImages[index] = fallback
-                            }
-                            isSegmenting = true
-
-                            Task {
-                                let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
-                                    image,
-                                    pixelPoint: pixelPoint
+                    .gesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                guard !isSegmenting else { return }
+                                let pixelPoint = fit.pixelPoint(
+                                    for: value.location,
+                                    zoomScale: zoomScale,
+                                    pan: pan
                                 )
-                                await MainActor.run {
-                                    guard extractionRequestID == requestID else { return }
-                                    if let isolated {
-                                        extractedImages[index] = isolated
+                                selectedPixelPoint = pixelPoint
+                                let index = activeIndex
+
+                                if let fallback = MVDTouchImageExtractor.cropAroundTouch(image, pixelPoint: pixelPoint) {
+                                    extractedImages[index] = fallback
+                                }
+                                isSegmenting = true
+
+                                Task {
+                                    let isolated = await MVDTouchImageExtractor.extractComponentAroundTouch(
+                                        image,
+                                        pixelPoint: pixelPoint
+                                    )
+                                    await MainActor.run {
+                                        if let isolated {
+                                            extractedImages[index] = isolated
+                                        }
+                                        isSegmenting = false
                                     }
-                                    isSegmenting = false
                                 }
                             }
-                        }
                     )
                     .simultaneousGesture(
                         MagnificationGesture()
@@ -345,17 +319,17 @@ struct MVDImageExtractionSheet: View {
                             }
                     )
                 }
-                .frame(minHeight: 430)
+                .frame(minHeight: 280)
 
                 if let extracted = extractedImages[activeIndex] {
                     HStack(spacing: 10) {
                         Image(uiImage: extracted)
                             .resizable()
                             .scaledToFit()
-                            .frame(width: 180, height: 140)
+                            .frame(width: 88, height: 64)
                             .background(Color.black)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                            Text("ISOLATED COMPONENT — \(String(format: "%.0f", extracted.size.width)) × \(String(format: "%.0f", extracted.size.height)) px")
+                        Text("SILUETA — \(String(format: "%.0f", extracted.size.width)) × \(String(format: "%.0f", extracted.size.height)) px")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                         Spacer()
@@ -423,5 +397,3 @@ private extension Comparable {
         min(max(self, range.lowerBound), range.upperBound)
     }
 }
-
-// Mobile-SAM extraction path
