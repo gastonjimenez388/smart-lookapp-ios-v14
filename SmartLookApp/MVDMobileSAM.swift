@@ -432,19 +432,76 @@ final class MVDMobileSAM {
             }
             guard let maskValue = outputs[maskName] else { return nil }
 
-            previousMask = maskValue
-            let data = try maskValue.tensorData()
             let shape = try maskValue.tensorTypeAndShapeInfo().shape.map { $0.intValue }
             guard shape.count >= 2 else { return nil }
             let maskHeight = shape[shape.count - 2]
             let maskWidth = shape[shape.count - 1]
             guard maskWidth > 0, maskHeight > 0 else { return nil }
+
+            // With a single point prompt, MobileSAM's decoder returns
+            // several candidate masks at once — this model returns 4, at
+            // different granularities (whole object / part / sub-part /
+            // etc.) — stacked as [1, numCandidates, H, W], plus one
+            // confidence score per candidate in "iou_predictions"
+            // ([1, numCandidates]). Blindly reading candidate 0 (what both
+            // this file and the Kotlin SmartSegmentEngine used to do) picks
+            // whichever granularity happens to be first, which is sometimes
+            // a completely different region of the image than the tap —
+            // that's the "extracted the wrong/mirrored-looking chunk"
+            // symptom. The correct approach (standard SAM usage) is to pick
+            // the candidate with the highest IoU score.
+            let numCandidates = shape.count >= 4 ? shape[shape.count - 3] : 1
+            let maskPlaneSize = maskWidth * maskHeight
+
+            var bestCandidate = 0
+            if numCandidates > 1, let iouValue = outputs["iou_predictions"] {
+                let iouData = try iouValue.tensorData()
+                let iouShape = try iouValue.tensorTypeAndShapeInfo().shape.map { $0.intValue }
+                let iouCount = iouShape.reduce(1, *)
+                if iouCount >= numCandidates {
+                    let iouPointer = iouData.bytes.assumingMemoryBound(to: Float.self)
+                    let iouValues = Array(UnsafeBufferPointer<Float>(start: iouPointer, count: numCandidates))
+                    if let maxIndex = iouValues.indices.max(by: { iouValues[$0] < iouValues[$1] }) {
+                        bestCandidate = maxIndex
+                    }
+                }
+            }
+
+            let data = try maskValue.tensorData()
             let pointer = data.bytes.assumingMemoryBound(to: Float.self)
+            let totalFloats = data.length / MemoryLayout<Float>.size
+            let candidateOffset = bestCandidate * maskPlaneSize
+            guard candidateOffset + maskPlaneSize <= totalFloats else { return nil }
             let values = Array(UnsafeBufferPointer<Float>(
-                start: pointer,
-                count: data.length / MemoryLayout<Float>.size
+                start: pointer + candidateOffset,
+                count: maskPlaneSize
             ))
-            guard values.count >= maskWidth * maskHeight else { return nil }
+
+            // Keep the matching low-res candidate as the next `mask_input`
+            // hint (it must stay [1,1,256,256] — reusing the full
+            // multi-candidate tensor here would feed the decoder the wrong
+            // shape on the next refinement tap).
+            if let lowRes = outputs["low_res_masks"],
+               let lowResData = try? lowRes.tensorData(),
+               let lowResShape = try? lowRes.tensorTypeAndShapeInfo().shape.map({ $0.intValue }),
+               lowResShape.count >= 2 {
+                let lowResH = lowResShape[lowResShape.count - 2]
+                let lowResW = lowResShape[lowResShape.count - 1]
+                let lowResPlane = lowResW * lowResH
+                let lowResPointer = lowResData.bytes.assumingMemoryBound(to: Float.self)
+                let lowResOffset = bestCandidate * lowResPlane
+                let lowResTotal = lowResData.length / MemoryLayout<Float>.size
+                if lowResOffset + lowResPlane <= lowResTotal {
+                    let lowResValues = Array(UnsafeBufferPointer<Float>(
+                        start: lowResPointer + lowResOffset,
+                        count: lowResPlane
+                    ))
+                    previousMask = try? makeTensor(values: lowResValues, shape: [1, 1, lowResH, lowResW])
+                }
+            } else {
+                previousMask = maskValue
+            }
+
             return buildSegmentResult(
                 maskValues: values,
                 maskWidth: maskWidth,
