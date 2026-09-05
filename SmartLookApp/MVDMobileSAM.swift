@@ -180,50 +180,51 @@ final class MVDMobileSAM {
         }
     }
 
-    /// Existing iOS UI entry point. The normalized point is converted once to
-    /// the same pixel-space TouchPoint that Android sends to the engine.
+    /// Normalized 0...1 → pixel on working bitmap (Android-compatible).
     func extract(_ image: UIImage, normalizedPoint: CGPoint) -> UIImage? {
-        let normalized = image.normalizedForVision()
-        let source = normalized.downsampled(maxDimension: CGFloat(inputSize))
-        guard let cgImage = source.cgImage else { return nil }
-        let x = min(max(normalizedPoint.x, 0), 1) * CGFloat(cgImage.width)
-        let y = min(max(normalizedPoint.y, 0), 1) * CGFloat(cgImage.height)
-        let point = MVDTouchPoint(x: Float(x), y: Float(y))
-        return startSegmentation(source: source, touchPoint: point)?.extractedImage
-    }
-
-    /// Pixel-space entry point matching Android's Bitmap touch coordinates.
-    /// The caller and the model share the same prepared-image coordinate space.
-    func extract(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
-        let normalized = image.normalizedForVision()
-        let source = normalized.downsampled(maxDimension: CGFloat(inputSize))
-        guard let sourceCGImage = source.cgImage,
-              let normalizedCGImage = normalized.cgImage else { return nil }
-        let scaleX = CGFloat(sourceCGImage.width) / CGFloat(max(normalizedCGImage.width, 1))
-        let scaleY = CGFloat(sourceCGImage.height) / CGFloat(max(normalizedCGImage.height, 1))
-        let x = min(max(pixelPoint.x * scaleX, 0), CGFloat(sourceCGImage.width - 1))
-        let y = min(max(pixelPoint.y * scaleY, 0), CGFloat(sourceCGImage.height - 1))
+        let working = image.normalizedForVision().downsampled(maxDimension: CGFloat(inputSize))
+        guard let cgImage = working.cgImage else { return nil }
+        let x = min(max(normalizedPoint.x, 0), 1) * CGFloat(max(cgImage.width - 1, 1))
+        let y = min(max(normalizedPoint.y, 0), 1) * CGFloat(max(cgImage.height - 1, 1))
         return startSegmentation(
-            source: source,
+            source: working,
             touchPoint: MVDTouchPoint(x: Float(x), y: Float(y))
         )?.extractedImage
     }
 
-    /// Direct pixel-space equivalent of Android's startSegmentation().
+    /// Pixel-space entry matching Android touchX/touchY on the source Bitmap.
+    /// pixelPoint must be in the same pixel space as the image shown in the UI.
+    func extract(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
+        let working = image.normalizedForVision().downsampled(maxDimension: CGFloat(inputSize))
+        guard let cg = working.cgImage else { return nil }
+        let uiW = max(CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale)), 1)
+        let uiH = max(CGFloat(image.cgImage?.height ?? Int(image.size.height * image.scale)), 1)
+        let scaleX = CGFloat(cg.width) / uiW
+        let scaleY = CGFloat(cg.height) / uiH
+        let x = min(max(pixelPoint.x * scaleX, 0), CGFloat(cg.width - 1))
+        let y = min(max(pixelPoint.y * scaleY, 0), CGFloat(cg.height - 1))
+        return startSegmentation(
+            source: working,
+            touchPoint: MVDTouchPoint(x: Float(x), y: Float(y))
+        )?.extractedImage
+    }
+
+    /// Android startSegmentation(source, touchX, touchY).
+    /// touchPoint is in working-bitmap pixel space (top-left origin).
     func startSegmentation(source: UIImage, touchPoint: MVDTouchPoint) -> MVDSegmentResult? {
         lock.lock()
         defer { lock.unlock() }
         resetLocked()
 
         guard environment != nil, encoder != nil, decoder != nil else { return nil }
-        let normalized = source.normalizedForVision()
-        let working = normalized.downsampled(maxDimension: CGFloat(inputSize))
+        let working = source.normalizedForVision().downsampled(maxDimension: CGFloat(inputSize))
         guard let sourceCGImage = working.cgImage else { return nil }
 
         sourceImage = sourceCGImage
         currentPrep = preprocess(sourceCGImage)
         guard let prep = currentPrep else { return nil }
 
+        // Same formula as Android: modelX = touchX * scale + offsetX
         let modelX = min(max(CGFloat(touchPoint.x) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
         let modelY = min(max(CGFloat(touchPoint.y) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
         positivePoints.append(MVDTouchPoint(x: Float(modelX), y: Float(modelY)))
@@ -391,20 +392,18 @@ final class MVDMobileSAM {
             }) ?? names.sorted().first,
                   let maskValue = outputs[maskName] else { return nil }
 
-            // Keep the previous mask only for an explicit multi-point refinement.
-            // A new single-point extraction must not retain the prior decoder output.
-            previousMask = usePreviousMask ? maskValue : nil
+            previousMask = maskValue
             let data = try maskValue.tensorData()
             let shape = try maskValue.tensorTypeAndShapeInfo().shape.map { $0.intValue }
             guard shape.count >= 2 else { return nil }
             let maskHeight = shape[shape.count - 2]
             let maskWidth = shape[shape.count - 1]
             guard maskWidth > 0, maskHeight > 0 else { return nil }
-            guard data.length % MemoryLayout<Float>.size == 0 else { return nil }
-            let immutableData = Data(bytes: data.mutableBytes, count: data.length)
-            let values = immutableData.withUnsafeBytes { rawBuffer -> [Float] in
-                Array(rawBuffer.bindMemory(to: Float.self))
-            }
+            let pointer = data.bytes.assumingMemoryBound(to: Float.self)
+            let values = Array(UnsafeBufferPointer<Float>(
+                start: pointer,
+                count: data.length / MemoryLayout<Float>.size
+            ))
             guard values.count >= maskWidth * maskHeight else { return nil }
             return buildSegmentResult(
                 maskValues: values,
