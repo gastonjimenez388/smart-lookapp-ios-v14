@@ -72,7 +72,10 @@ final class MVDOnnxEmbedding {
     private static func preprocess(_ image: UIImage) -> [Float]? {
         let size = CGSize(width: 224, height: 224)
         let renderer = UIGraphicsImageRenderer(size: size)
-        let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        // The embedding query must see the same upright pixels as the
+        // extractor. Camera images can carry rotation only in EXIF metadata.
+        let source = image.normalizedForVision()
+        let resized = renderer.image { _ in source.draw(in: CGRect(origin: .zero, size: size)) }
         guard let cgImage = resized.cgImage,
               let context = CGContext(data: nil, width: 224, height: 224, bitsPerComponent: 8,
                                       bytesPerRow: 224 * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -93,4 +96,3 @@ final class MVDOnnxEmbedding {
         return result
     }
 }
-
