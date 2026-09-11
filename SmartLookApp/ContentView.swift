@@ -6,6 +6,7 @@ import Vision
 import ImageIO
 import CoreImage
 import WebKit
+import MessageUI
 
 // MARK: - Sanitized MVD session
 
@@ -18,6 +19,7 @@ struct MVDSession {
     var station = "CLT"
     var role = "MOC"
     var nose = "7LA"
+    var accessToken = ""
     var aircraft: MVDSampleAircraft? { sampleFleet.first { $0.nose == nose } }
 }
 
@@ -65,10 +67,10 @@ struct ContentView: View {
 struct LoginView: View {
     let onLogin: (MVDSession) -> Void
     @State private var employeeID = ""
-    @State private var nose = ""
     @State private var station = ""
     @State private var password = ""
     @State private var error: String?
+    @State private var isSigningIn = false
 
     private let stations = ["CLT", "DFW", "EZE", "GIG", "GRU", "JFK", "LHR", "MIA", "PHI", "SCL"]
 
@@ -93,10 +95,6 @@ struct LoginView: View {
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
 
-                    TextField("Nose Number", text: $nose)
-                        .textFieldStyle(.roundedBorder)
-                        .textInputAutocapitalization(.characters)
-
                     Picker("Station", selection: $station) {
                         Text("Select station").tag("")
                         ForEach(stations, id: \.self) { Text($0).tag($0) }
@@ -115,25 +113,32 @@ struct LoginView: View {
                             .foregroundStyle(.red)
                     }
 
-                    Button("LOGIN") {
-                        let cleanNose = nose.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                        guard !employeeID.isEmpty, !cleanNose.isEmpty, !station.isEmpty, !password.isEmpty else {
-                            error = "Complete Employee ID, Nose Number, Station and Password."
+                    Button(isSigningIn ? "SIGNING IN…" : "LOGIN") {
+                        guard !employeeID.isEmpty, !station.isEmpty, !password.isEmpty else {
+                            error = "Complete Employee ID, Station and Password."
                             return
                         }
-                        guard let auth = MVDLocalAuth.authenticate(employeeID: employeeID, password: password) else {
-                            error = "Authentication failed for this MVD demo account."
-                            return
+                        isSigningIn = true
+                        error = nil
+                        Task {
+                            do {
+                                let token = try await PortalAuth.login(user: employeeID, role: "MOC", password: password)
+                                await MainActor.run {
+                                    isSigningIn = false
+                                    onLogin(MVDSession(employeeID: employeeID.trimmingCharacters(in: .whitespacesAndNewlines), station: station, role: "MOC", accessToken: token))
+                                }
+                            } catch {
+                                await MainActor.run {
+                                    isSigningIn = false
+                                    self.error = error.localizedDescription
+                                }
+                            }
                         }
-                        guard sampleFleet.contains(where: { $0.nose == cleanNose }) else {
-                            error = "Nose not found in the local MVD fleet."
-                            return
-                        }
-                        onLogin(MVDSession(employeeID: employeeID.trimmingCharacters(in: .whitespacesAndNewlines), station: station, role: auth.role.rawValue, nose: cleanNose))
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .frame(maxWidth: .infinity)
+                    .disabled(isSigningIn)
                 }
                 .padding(20)
                 .background(Color(red: 0.09, green: 0.11, blue: 0.15), in: RoundedRectangle(cornerRadius: 16))
@@ -142,6 +147,34 @@ struct LoginView: View {
             .padding(22)
         }
         .background(MVDTheme.background.ignoresSafeArea())
+    }
+}
+
+private enum PortalAuth {
+    private static let endpoint = URL(string: "https://aeronexares.tail027590.ts.net/api/auth/login")!
+
+    static func login(user: String, role: String, password: String) async throws -> String {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["user": user, "role": role, "password": password])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw PortalAuthError.invalidCredentials
+        }
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let token = json?["accessToken"] as? String, !token.isEmpty else { throw PortalAuthError.invalidResponse }
+        return token
+    }
+
+    private enum PortalAuthError: LocalizedError {
+        case invalidCredentials, invalidResponse
+        var errorDescription: String? {
+            switch self {
+            case .invalidCredentials: return "Invalid credentials or unavailable portal."
+            case .invalidResponse: return "The portal returned an invalid session."
+            }
+        }
     }
 }
 
@@ -340,7 +373,23 @@ struct SearchView: View {
     @State private var showCamera = false
     @State private var showAppLibrary = false
     @State private var showExtractor = false
+    @State private var showTrainingRequest = false
     @State private var imageStatus = "No image selected"
+
+    private var trainingRequestBody: String {
+        "REQUEST DOCUMENT NOT FOUND\n\nUSER ID: \(session.employeeID)\nSTATION: \(session.station)\nAIRCRAFT NOSE: \(session.nose)\nLOCATION: AIRCRAFT NOSE / \(session.nose)\nMANUAL: \(manual)\nEICAS/FIM/MAINT: \(eicas) / \(fim) / \(maint)\nSTATUS: \(searchStatus)"
+    }
+
+    private var trainingAttachments: [MailAttachment] {
+        var files: [MailAttachment] = []
+        if let sourceImage, let data = sourceImage.jpegData(compressionQuality: 0.85) {
+            files.append(MailAttachment(data: data, mimeType: "image/jpeg", fileName: "contextImage.jpg"))
+        }
+        if let extractedImage, let data = extractedImage.jpegData(compressionQuality: 0.85) {
+            files.append(MailAttachment(data: data, mimeType: "image/jpeg", fileName: "extractedImage.jpg"))
+        }
+        return files
+    }
     private var primaryManuals: [String] {
         let aard = session.aircraft?.model.contains("777-300") == true ? "AARD-300" : "AARD-200"
         return ["AMM", "AIPC", "WDM", "FIM", "SRM", aard, "EO / SB"]
@@ -540,6 +589,10 @@ struct SearchView: View {
                             status: searchStatus,
                             position: resultIndex + 1,
                             total: results.count,
+                            selectedSeat: selectedSeat,
+                            selectedCMM: selectedCMM,
+                            sourceImage: sourceImage,
+                            extractedImage: extractedImage,
                             onNegativeFeedback: {
                                 store.registerSearchFeedback(for: results[resultIndex], positive: false)
                                 guard resultIndex + 1 < results.count else {
@@ -551,7 +604,16 @@ struct SearchView: View {
                             }
                         )
                     } else {
-                        Text(searchStatus).font(.headline).foregroundStyle(searchStatus == "FOLDER NOT FOUND" ? .red : .yellow).card()
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(searchStatus).font(.headline).foregroundStyle(searchStatus == "FOLDER NOT FOUND" ? .red : .yellow)
+                            Button { showTrainingRequest = true } label: {
+                                Label("REQUEST DOCUMENT NOT FOUND", systemImage: "envelope.badge")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                        }
+                        .card()
                     }
                 }
             }
@@ -600,6 +662,14 @@ struct SearchView: View {
                     showExtractor = false
                 } onCancel: { showExtractor = false }
             }
+        }
+        .sheet(isPresented: $showTrainingRequest) {
+            MailComposeView(
+                recipients: ["gaston.jimenez@aeronexares.com"],
+                subject: "SMART Lookapp - Request Document Not Found",
+                body: trainingRequestBody,
+                attachments: trainingAttachments
+            )
         }
     }
 
@@ -731,6 +801,55 @@ private struct MVDImagePreview: View {
     }
 }
 
+private enum MOCIssueSender {
+    private static let hubURL = URL(string: "https://aeronexares.tail027590.ts.net")!
+
+    static func send(accessToken: String, eventId: String, userId: String, station: String, nose: String,
+                     manual: String, ata: String, fleet: String, location: String, partName: String,
+                     documentLink: String, contextImage: UIImage?, extractedImage: UIImage?) async throws {
+        guard !accessToken.isEmpty else { throw MOCSendError.noSession }
+        let payload: [String: Any] = [
+            "eventId": eventId, "event": "moc_issue", "userId": userId,
+            "station": station, "nose": nose, "manual": manual, "ata": ata,
+            "fleet": fleet, "location": location, "status": "PENDING_MOC_HUB",
+            "contextImage": "", "extractedImage": "", "partName": partName,
+            "documentLink": documentLink, "createdAtMs": Int(Date().timeIntervalSince1970 * 1000)
+        ]
+        var issue = URLRequest(url: hubURL.appendingPathComponent("api/moc/issues"))
+        issue.httpMethod = "POST"
+        issue.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        issue.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        issue.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (_, response) = try await URLSession.shared.data(for: issue)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw MOCSendError.issueRejected }
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"eventId\"\r\n\r\n\(eventId)\r\n".utf8))
+        for (name, image) in [("contextImage", contextImage), ("extractedImage", extractedImage)] {
+            guard let data = image?.jpegData(compressionQuality: 0.85) else { continue }
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"; filename=\"\(name).jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
+            body.append(data)
+            body.append(Data("\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
+        var upload = URLRequest(url: hubURL.appendingPathComponent("api/moc/issues/upload"))
+        upload.httpMethod = "POST"
+        upload.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        upload.httpBody = body
+        let (_, uploadResponse) = try await URLSession.shared.data(for: upload)
+        guard let uploadHTTP = uploadResponse as? HTTPURLResponse, (200..<300).contains(uploadHTTP.statusCode) else { throw MOCSendError.imagesRejected }
+    }
+
+    private enum MOCSendError: LocalizedError {
+        case noSession, issueRejected, imagesRejected
+        var errorDescription: String? {
+            switch self { case .noSession: return "No active portal session."; case .issueRejected: return "Issue rejected."; case .imagesRejected: return "Images rejected." }
+        }
+    }
+}
+
 private enum MVDSearchFormatter {
     /// Mirrors Android v12.2: eight alphanumeric characters, separators after positions 3 and 6.
     static func fim(_ value: String) -> String {
@@ -754,6 +873,38 @@ private enum MVDSearchFormatter {
     }
 }
 
+private struct MailAttachment {
+    let data: Data
+    let mimeType: String
+    let fileName: String
+}
+
+private struct MailComposeView: UIViewControllerRepresentable {
+    let recipients: [String]
+    let subject: String
+    let body: String
+    let attachments: [MailAttachment]
+
+    func makeUIViewController(context: Context) -> MFMailComposeViewController {
+        let controller = MFMailComposeViewController()
+        controller.mailComposeDelegate = context.coordinator
+        controller.setToRecipients(recipients)
+        controller.setSubject(subject)
+        controller.setMessageBody(body, isHTML: false)
+        attachments.forEach { controller.addAttachmentData($0.data, mimeType: $0.mimeType, fileName: $0.fileName) }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: MFMailComposeViewController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, MFMailComposeViewControllerDelegate {
+        func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
+            controller.dismiss(animated: true)
+        }
+    }
+}
+
 struct SearchResult: View {
     let session: MVDSession
     let payload: MVDTrainingPayload
@@ -765,10 +916,44 @@ struct SearchResult: View {
     let status: String
     let position: Int
     let total: Int
+    let selectedSeat: String
+    let selectedCMM: String
+    let sourceImage: UIImage?
+    let extractedImage: UIImage?
     let onNegativeFeedback: () -> Void
     @State private var feedback: Bool?
     @State private var showQualificationStatus = false
     @State private var documentTarget: MVDDocumentTarget?
+    @State private var isSendingToMOC = false
+    @State private var mocMessage = ""
+
+    private func sendToMOC() {
+        guard !isSendingToMOC else { return }
+        isSendingToMOC = true
+        mocMessage = "Sending issue to MOC Hub…"
+        Task {
+            do {
+                try await MOCIssueSender.send(
+                    accessToken: session.accessToken,
+                    eventId: UUID().uuidString.lowercased(),
+                    userId: session.employeeID,
+                    station: session.station,
+                    nose: session.nose,
+                    manual: displayedManual,
+                    ata: payload.ataChapter,
+                    fleet: payload.model,
+                    location: selectedSeat.isEmpty ? "AIRCRAFT NOSE / \(session.nose)" : "SEAT / \(selectedSeat)",
+                    partName: payload.partName,
+                    documentLink: payload.documentURL?.absoluteString ?? "",
+                    contextImage: sourceImage,
+                    extractedImage: extractedImage
+                )
+                await MainActor.run { isSendingToMOC = false; mocMessage = "Issue sent to MOC Hub." }
+            } catch {
+                await MainActor.run { isSendingToMOC = false; mocMessage = "Unable to send to MOC Hub: \(error.localizedDescription)" }
+            }
+        }
+    }
 
     private var qualificationRequirements: [MVDQualificationKind] {
         var requirements: [MVDQualificationKind] = []
@@ -897,6 +1082,16 @@ struct SearchResult: View {
                 openDocumentButton("OPEN DOCUMENT", url: url)
             } else {
                 Label("DOCUMENT LINK NOT AVAILABLE", systemImage: "link.slash").foregroundStyle(.secondary)
+            }
+            Button(action: sendToMOC) {
+                Label(isSendingToMOC ? "SENDING TO MOC…" : "SEND TO MOC", systemImage: "paperplane.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.blue)
+            .disabled(isSendingToMOC)
+            if !mocMessage.isEmpty {
+                Text(mocMessage).font(.caption).foregroundStyle(mocMessage.hasPrefix("Unable") ? .red : .green)
             }
             if let related = payload.relatedDocumentURL {
                 openDocumentButton("RELATED DOCUMENT / CHECK LINK", url: related, tint: .green)
