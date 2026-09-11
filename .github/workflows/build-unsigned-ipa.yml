@@ -9,8 +9,7 @@ on:
       - ".github/workflows/build-unsigned-ipa.yml"
 
 permissions:
-  contents: read
-  actions: write
+  contents: write
 
 jobs:
   build:
@@ -18,15 +17,6 @@ jobs:
     steps:
       - name: Check out sanitized source
         uses: actions/checkout@v4
-
-      - name: Remove previous SmartLookApp artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "SmartLookApp-unsigned-ipa" or .name == "SmartLookApp-build-diagnostics") | .id' | while read -r artifact_id; do
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
-          done
 
       - name: Install ONNX Runtime dependency
         run: |
@@ -58,9 +48,14 @@ jobs:
           cp -R build/App/SmartLookApp.app build/Payload/
           (cd build && /usr/bin/zip -qry SmartLookApp-unsigned.ipa Payload)
 
-      - name: Publish IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SmartLookApp-unsigned-ipa
-          path: build/SmartLookApp-unsigned.ipa
-          if-no-files-found: error
+      - name: Publish IPA release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="ios-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" build/SmartLookApp-unsigned.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "SmartLookApp iOS build ${GITHUB_RUN_NUMBER}" \
+            --notes "Unsigned IPA generated from the published main branch." \
+            --prerelease
