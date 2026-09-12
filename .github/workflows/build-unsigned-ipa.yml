@@ -41,7 +41,7 @@ jobs:
             DEVELOPMENT_TEAM="" \
             clean build 2>&1 | tee build/xcodebuild.log
 
-      - name: Package unsigned IPA
+      - name: Ensure standalone logo resource`r`n        run: |`r`n          set -euo pipefail`r`n          cp SmartLookApp/SmartLookAppLogo.png build/App/SmartLookApp.app/SmartLookAppLogo.png`r`n`r`n      - name: Package unsigned IPA
         run: |
           set -euo pipefail
           mkdir -p build/Payload
