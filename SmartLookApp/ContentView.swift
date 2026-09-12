@@ -199,11 +199,13 @@ struct MainShell: View {
     init(session: MVDSession) {
         _session = State(initialValue: session)
         let role = session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        _selectedTab = State(initialValue: ["MECH", "MOC"].contains(role) ? 1 : 0)
+        _selectedTab = State(initialValue: ["MECH", "MECHANIC", "MOC"].contains(role) ? 1 : 0)
     }
 
     private var isMechanic: Bool {
-        session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "MECH"
+        ["MECH", "MECHANIC"].contains(
+            session.role.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        )
     }
 
     var body: some View {
