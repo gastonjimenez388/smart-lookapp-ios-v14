@@ -1810,14 +1810,25 @@ private struct VisionExtractionView: View {
         guard !isProcessing else { return }
         isProcessing = true
         extractionMessage = "Segmenting piece…"
-        DispatchQueue.global(qos: .userInitiated).async {
-            let extracted = autoreleasepool {
-                MVDImageExtractor.extract(visionImage, normalizedPoint: point)
-            }
-            DispatchQueue.main.async {
+        let pixelSize = MVDTouchImageExtractor.pixelSize(of: visionImage)
+        let pixelPoint = CGPoint(
+            x: min(max(point.x * pixelSize.width, 0), max(pixelSize.width - 1, 0)),
+            y: min(max(point.y * pixelSize.height, 0), max(pixelSize.height - 1, 0))
+        )
+        Task {
+            let promptResult = await MVDTouchImageExtractor.extractComponentAroundTouch(
+                visionImage,
+                pixelPoint: pixelPoint
+            )
+            let extracted = promptResult ?? await Task.detached(priority: .userInitiated) {
+                autoreleasepool { MVDImageExtractor.extract(visionImage, normalizedPoint: point) }
+            }.value
+            await MainActor.run {
                 isProcessing = false
                 if let extracted {
-                    extractionMessage = "Silhouette extracted on black background"
+                    extractionMessage = promptResult == nil
+                        ? "Silhouette extracted with Vision fallback"
+                        : "Silhouette extracted from the tapped component"
                     onAccept(extracted)
                 } else {
                     extractionMessage = "Could not segment that point; tap the piece and retry"
