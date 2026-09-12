@@ -13,9 +13,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-`t<string>2.11</string>
+	<string>2.11</string>
 	<key>CFBundleVersion</key>
-`t<string>211</string>
+	<string>211</string>
 	<key>CFBundleIconFiles</key>
 	<array>
 		<string>SmartLookAppLogo</string>
