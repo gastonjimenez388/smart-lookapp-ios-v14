@@ -67,7 +67,16 @@ final class MVDMobileSAM {
                   let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
             let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
-            let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+            let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))            // Match Android's positive/negative prompt flow. The ring of
+            // negative points excludes adjacent pieces in the same foreground
+            // group while the center point selects the requested part.
+            let radius: CGFloat = 0.04
+            let negativePoints = [
+                CGPoint(x: normalizedPoint.x - radius, y: normalizedPoint.y - radius),
+                CGPoint(x: normalizedPoint.x + radius, y: normalizedPoint.y - radius),
+                CGPoint(x: normalizedPoint.x - radius, y: normalizedPoint.y + radius),
+                CGPoint(x: normalizedPoint.x + radius, y: normalizedPoint.y + radius)
+            ].filter { 
 
             let pointCoords = try makeTensor(
                 values: [Float(modelX), Float(modelY)],
@@ -76,6 +85,57 @@ final class MVDMobileSAM {
             let pointLabels = try makeTensor(
                 values: [1],
                 shape: [1, 1]
+            ).x >= 0 && 
+
+            let pointCoords = try makeTensor(
+                values: [Float(modelX), Float(modelY)],
+                shape: [1, 1, 2]
+            )
+            let pointLabels = try makeTensor(
+                values: [1],
+                shape: [1, 1]
+            ).x <= 1 && 
+
+            let pointCoords = try makeTensor(
+                values: [Float(modelX), Float(modelY)],
+                shape: [1, 1, 2]
+            )
+            let pointLabels = try makeTensor(
+                values: [1],
+                shape: [1, 1]
+            ).y >= 0 && 
+
+            let pointCoords = try makeTensor(
+                values: [Float(modelX), Float(modelY)],
+                shape: [1, 1, 2]
+            )
+            let pointLabels = try makeTensor(
+                values: [1],
+                shape: [1, 1]
+            ).y <= 1 }
+            let promptPoints = [normalizedPoint] + negativePoints
+            let modelPoints = promptPoints.map { prompt in
+                [
+                    Float(min(max(prompt.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))),
+                    Float(min(max(prompt.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1)))
+                ]
+            }.flatMap { 
+
+            let pointCoords = try makeTensor(
+                values: [Float(modelX), Float(modelY)],
+                shape: [1, 1, 2]
+            )
+            let pointLabels = try makeTensor(
+                values: [1],
+                shape: [1, 1]
+            ) }
+            let pointCoords = try makeTensor(
+                values: modelPoints,
+                shape: [1, promptPoints.count, 2]
+            )
+            let pointLabels = try makeTensor(
+                values: [1] + Array(repeating: -1, count: negativePoints.count),
+                shape: [1, promptPoints.count]
             )
             let maskInput = try makeTensor(
                 values: Array(repeating: 0, count: 256 * 256),
