@@ -1820,9 +1820,10 @@ private struct VisionExtractionView: View {
                 visionImage,
                 pixelPoint: pixelPoint
             )
-            let extracted = promptResult ?? await Task.detached(priority: .userInitiated) {
-                autoreleasepool { MVDImageExtractor.extract(visionImage, normalizedPoint: point) }
-            }.value
+            let fallbackResult = autoreleasepool {
+                MVDImageExtractor.extract(visionImage, normalizedPoint: point)
+            }
+            let extracted = promptResult ?? fallbackResult
             await MainActor.run {
                 isProcessing = false
                 if let extracted {
