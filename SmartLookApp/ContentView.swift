@@ -74,6 +74,15 @@ struct LoginView: View {
 
     private let stations = ["CLT", "DFW", "EZE", "GIG", "GRU", "JFK", "LHR", "MIA", "PHI", "SCL"]
 
+    private var loginRole: String {
+        switch employeeID.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "224150", "224140": return "MECHANIC"
+        case "224170": return "MOC"
+        case "224160": return "AUDIT"
+        default: return "MOC"
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
