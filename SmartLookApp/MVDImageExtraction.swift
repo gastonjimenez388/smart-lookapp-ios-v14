@@ -39,10 +39,6 @@ enum MVDTouchImageExtractor {
         // selected part has enough resolution, while keeping all nearby pieces
         // that belong to the same assembly.
         guard let sourceCGImage = source.cgImage else { return nil }
-        let fullPoint = CGPoint(
-            x: min(max(pixelPoint.x / size.width, 0), 1),
-            y: min(max(pixelPoint.y / size.height, 0), 1)
-        )
         let windowWidth = max(1, min(Int(size.width), Int(size.width * 0.52)))
         let windowHeight = max(1, min(Int(size.height), Int(size.height * 0.52)))
         let centerX = min(max(Int(pixelPoint.x.rounded()), 0), sourceCGImage.width - 1)
@@ -58,16 +54,9 @@ enum MVDTouchImageExtractor {
         )
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                // Keep the normal full-frame result when it is already a
-                // compact selection. Only switch to the local high-resolution
-                // pass when the full-frame mask is suspiciously generic.
-                let full = MVDMobileSAM.shared.extract(source, normalizedPoint: fullPoint)
-                if let full,
-                   full.size.width < size.width * 0.68,
-                   full.size.height < size.height * 0.68 {
-                    continuation.resume(returning: full)
-                    return
-                }
+                // Always use the enlarged touch window for this flow. A full
+                // frame pass can look compact while still containing the wrong
+                // object, which is especially common with small parts.
                 let isolated = MVDMobileSAM.shared.extract(localSource, normalizedPoint: localPoint)
                 continuation.resume(returning: isolated)
             }
