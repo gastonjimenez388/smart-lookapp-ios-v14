@@ -1815,16 +1815,18 @@ private struct VisionExtractionView: View {
             x: min(max(point.x * pixelSize.width, 0), max(pixelSize.width - 1, 0)),
             y: min(max(point.y * pixelSize.height, 0), max(pixelSize.height - 1, 0))
         )
-        Task {
-            let promptResult = await MVDTouchImageExtractor.extractComponentAroundTouch(
-                visionImage,
-                pixelPoint: pixelPoint
-            )
+        DispatchQueue.global(qos: .userInitiated).async {
+            let promptResult = autoreleasepool {
+                MVDTouchImageExtractor.extractComponentAroundTouchSync(
+                    visionImage,
+                    pixelPoint: pixelPoint
+                )
+            }
             let fallbackResult = autoreleasepool {
                 MVDImageExtractor.extract(visionImage, normalizedPoint: point)
             }
             let extracted = promptResult ?? fallbackResult
-            await MainActor.run {
+            DispatchQueue.main.async {
                 isProcessing = false
                 if let extracted {
                     extractionMessage = promptResult == nil

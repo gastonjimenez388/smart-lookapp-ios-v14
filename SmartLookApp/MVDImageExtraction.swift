@@ -63,6 +63,29 @@ enum MVDTouchImageExtractor {
         }
     }
 
+    /// Synchronous variant for UIKit/Vision callers that already run on a
+    /// background queue. It uses the same enlarged touch window as the async
+    /// extraction sheet.
+    static func extractComponentAroundTouchSync(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
+        let source = normalizedImage(image)
+        let size = pixelSize(of: source)
+        guard size.width > 0, size.height > 0, let sourceCGImage = source.cgImage else { return nil }
+        let windowWidth = max(1, min(Int(size.width), Int(size.width * 0.52)))
+        let windowHeight = max(1, min(Int(size.height), Int(size.height * 0.52)))
+        let centerX = min(max(Int(pixelPoint.x.rounded()), 0), sourceCGImage.width - 1)
+        let centerY = min(max(Int(pixelPoint.y.rounded()), 0), sourceCGImage.height - 1)
+        let left = min(max(centerX - windowWidth / 2, 0), sourceCGImage.width - windowWidth)
+        let top = min(max(centerY - windowHeight / 2, 0), sourceCGImage.height - windowHeight)
+        let rect = CGRect(x: left, y: top, width: windowWidth, height: windowHeight)
+        guard let cropped = sourceCGImage.cropping(to: rect) else { return nil }
+        let localSource = UIImage(cgImage: cropped, scale: 1, orientation: .up)
+        let localPoint = CGPoint(
+            x: min(max(CGFloat(centerX - left) / CGFloat(windowWidth), 0), 1),
+            y: min(max(CGFloat(centerY - top) / CGFloat(windowHeight), 0), 1)
+        )
+        return MVDMobileSAM.shared.extract(localSource, normalizedPoint: localPoint)
+    }
+
     static func cropAroundTouch(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
         let source = normalizedImage(image)
         guard let cgImage = source.cgImage else { return nil }
