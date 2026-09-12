@@ -1894,14 +1894,35 @@ extension UIImage {
 
 private enum MVDImageExtractor {
     static func extract(_ image: UIImage, normalizedPoint: CGPoint?) -> UIImage? {
-        guard #available(iOS 17.0, *), let cgImage = image.cgImage else { return nil }
+        guard #available(iOS 17.0, *), let sourceCGImage = image.cgImage else { return nil }
+        var workingImage = image
+        var workingPoint = normalizedPoint
+        if let normalizedPoint {
+            // Vision works better when a small foreground object occupies more
+            // of the input. Keep a broad touch-centered window so the whole
+            // nearby assembly remains available to the instance segmenter.
+            let width = max(1, Int(CGFloat(sourceCGImage.width) * 0.52))
+            let height = max(1, Int(CGFloat(sourceCGImage.height) * 0.52))
+            let centerX = min(max(Int(normalizedPoint.x * CGFloat(sourceCGImage.width)), 0), sourceCGImage.width - 1)
+            let centerY = min(max(Int(normalizedPoint.y * CGFloat(sourceCGImage.height)), 0), sourceCGImage.height - 1)
+            let left = min(max(centerX - width / 2, 0), sourceCGImage.width - width)
+            let top = min(max(centerY - height / 2, 0), sourceCGImage.height - height)
+            let rect = CGRect(x: left, y: top, width: width, height: height)
+            guard let cropped = sourceCGImage.cropping(to: rect) else { return nil }
+            workingImage = UIImage(cgImage: cropped, scale: 1, orientation: .up)
+            workingPoint = CGPoint(
+                x: min(max(CGFloat(centerX - left) / CGFloat(width), 0), 1),
+                y: min(max(CGFloat(centerY - top) / CGFloat(height), 0), 1)
+            )
+        }
+        guard let cgImage = workingImage.cgImage else { return nil }
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         do {
             try handler.perform([request])
             guard let observation = request.results?.first as? VNInstanceMaskObservation else { return nil }
             let instances: IndexSet
-            if let normalizedPoint {
+            if let normalizedPoint = workingPoint {
                 // Vision uses a bottom-left origin; the UI point uses a top-left origin.
                 let visionPoint = CGPoint(x: normalizedPoint.x, y: 1 - normalizedPoint.y)
                 let maskBuffer = observation.instanceMask
@@ -1917,7 +1938,7 @@ private enum MVDImageExtractor {
                 var selectedInstance: UInt8 = 0
                 // A tap can land on an anti-aliased edge. Search a small neighborhood,
                 // while still preferring the exact tapped pixel.
-                for radius in 0...12 where selectedInstance == 0 {
+                for radius in 0...4 where selectedInstance == 0 {
                     for offsetY in -radius...radius where selectedInstance == 0 {
                         for offsetX in -radius...radius {
                             let x = pixelX + offsetX
@@ -1946,7 +1967,7 @@ private enum MVDImageExtractor {
             ])
             let context = CIContext()
             guard let result = context.createCGImage(output, from: output.extent) else { return nil }
-            return UIImage(cgImage: result, scale: image.scale, orientation: image.imageOrientation)
+            return UIImage(cgImage: result, scale: 1, orientation: .up)
         } catch {
             return nil
         }
