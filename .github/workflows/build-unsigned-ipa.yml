@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           cp SmartLookApp/SmartLookAppLogo.png build/App/SmartLookApp.app/SmartLookAppLogo.png
 
-      - name: Package unsigned IPA
+      - name: Install ONNX Runtime dependency
         run: |
           set -euo pipefail
           pod install --repo-update
@@ -47,6 +47,12 @@ jobs:
             DEVELOPMENT_TEAM="" \
             clean build 2>&1 | tee build/xcodebuild.log
 
+      - name: Ensure standalone logo resource
+        run: |
+          set -euo pipefail
+          cp SmartLookApp/SmartLookAppLogo.png build/App/SmartLookApp.app/SmartLookAppLogo.png
+
+      - name: Package unsigned IPA
         run: |
           set -euo pipefail
           mkdir -p build/Payload
