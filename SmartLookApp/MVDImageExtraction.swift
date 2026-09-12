@@ -34,14 +34,41 @@ enum MVDTouchImageExtractor {
         let source = normalizedImage(image)
         let size = pixelSize(of: source)
         guard size.width > 0, size.height > 0 else { return nil }
-        // The touch view reports source pixels; MobileSAM expects normalized coordinates.
-        let normalizedPoint = CGPoint(
+        // Small parts occupy too few pixels when SAM sees the whole photo.
+        // Run the model on a generous local window around the touch so the
+        // selected part has enough resolution, while keeping all nearby pieces
+        // that belong to the same assembly.
+        guard let sourceCGImage = source.cgImage else { return nil }
+        let fullPoint = CGPoint(
             x: min(max(pixelPoint.x / size.width, 0), 1),
             y: min(max(pixelPoint.y / size.height, 0), 1)
         )
+        let windowWidth = max(1, min(Int(size.width), Int(size.width * 0.52)))
+        let windowHeight = max(1, min(Int(size.height), Int(size.height * 0.52)))
+        let centerX = min(max(Int(pixelPoint.x.rounded()), 0), sourceCGImage.width - 1)
+        let centerY = min(max(Int(pixelPoint.y.rounded()), 0), sourceCGImage.height - 1)
+        let left = min(max(centerX - windowWidth / 2, 0), sourceCGImage.width - windowWidth)
+        let top = min(max(centerY - windowHeight / 2, 0), sourceCGImage.height - windowHeight)
+        let cropRect = CGRect(x: left, y: top, width: windowWidth, height: windowHeight)
+        guard let croppedCGImage = sourceCGImage.cropping(to: cropRect) else { return nil }
+        let localSource = UIImage(cgImage: croppedCGImage, scale: 1, orientation: .up)
+        let localPoint = CGPoint(
+            x: min(max(CGFloat(centerX - left) / CGFloat(windowWidth), 0), 1),
+            y: min(max(CGFloat(centerY - top) / CGFloat(windowHeight), 0), 1)
+        )
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let isolated = MVDMobileSAM.shared.extract(source, normalizedPoint: normalizedPoint)
+                // Keep the normal full-frame result when it is already a
+                // compact selection. Only switch to the local high-resolution
+                // pass when the full-frame mask is suspiciously generic.
+                let full = MVDMobileSAM.shared.extract(source, normalizedPoint: fullPoint)
+                if let full,
+                   full.size.width < size.width * 0.68,
+                   full.size.height < size.height * 0.68 {
+                    continuation.resume(returning: full)
+                    return
+                }
+                let isolated = MVDMobileSAM.shared.extract(localSource, normalizedPoint: localPoint)
                 continuation.resume(returning: isolated)
             }
         }
