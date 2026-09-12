@@ -19,6 +19,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install ONNX Runtime dependency
+      - name: Ensure standalone logo resource
+        run: |
+          set -euo pipefail
+          cp SmartLookApp/SmartLookAppLogo.png build/App/SmartLookApp.app/SmartLookAppLogo.png
+
+      - name: Package unsigned IPA
         run: |
           set -euo pipefail
           pod install --repo-update
