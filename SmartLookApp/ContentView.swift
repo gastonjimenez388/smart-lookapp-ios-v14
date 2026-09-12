@@ -1959,7 +1959,11 @@ private enum MVDImageExtractor {
             }
             guard let mask = try? observation.generateScaledMaskForImage(forInstances: instances, from: handler) else { return nil }
             let source = CIImage(cgImage: cgImage)
+            // Vision's instance mask is intentionally generous around object
+            // boundaries. A very small minimum morphology removes that halo
+            // while preserving thin connected details on the selected part.
             let maskImage = CIImage(cvPixelBuffer: mask)
+                .applyingFilter("CIMorphologyMinimum", parameters: ["inputRadius": 0.7])
             let background = CIImage(color: .black).cropped(to: source.extent)
             let output = source.applyingFilter("CIBlendWithMask", parameters: [
                 kCIInputBackgroundImageKey: background,
