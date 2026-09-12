@@ -122,10 +122,10 @@ struct LoginView: View {
                         error = nil
                         Task {
                             do {
-                                let token = try await PortalAuth.login(user: employeeID, role: "MOC", password: password)
+                                let token = try await PortalAuth.login(user: employeeID, role: loginRole, password: password)
                                 await MainActor.run {
                                     isSigningIn = false
-                                    onLogin(MVDSession(employeeID: employeeID.trimmingCharacters(in: .whitespacesAndNewlines), station: station, role: "MOC", accessToken: token))
+                                    onLogin(MVDSession(employeeID: employeeID.trimmingCharacters(in: .whitespacesAndNewlines), station: station, role: loginRole, accessToken: token))
                                 }
                             } catch {
                                 await MainActor.run {
