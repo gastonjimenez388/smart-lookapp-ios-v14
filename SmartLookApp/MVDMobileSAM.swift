@@ -93,7 +93,8 @@ final class MVDMobileSAM {
             let pointLabels = try makeTensor(
                 values: [1] + Array(repeating: -1, count: negativePoints.count),
                 shape: [1, promptPoints.count]
-            )            let maskInput = try makeTensor(
+            )
+            let maskInput = try makeTensor(
                 values: Array(repeating: 0, count: 256 * 256),
                 shape: [1, 1, 256, 256]
             )
