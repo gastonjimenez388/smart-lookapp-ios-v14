@@ -78,7 +78,8 @@ struct LoginView: View {
         switch employeeID.trimmingCharacters(in: .whitespacesAndNewlines) {
         case "224150", "224140": return "MECHANIC"
         case "224170": return "MOC"
-        case "224160": return "MANAGER"`n        case "trainer1", "trainer2": return "TRAINER"
+        case "224160": return "MANAGER"
+        case "trainer1", "trainer2": return "TRAINER"
         default: return "MOC"
         }
     }
