@@ -116,15 +116,31 @@ final class MVDMobileSAM {
             guard maskWidth > 0,
                   maskHeight > 0 else { return nil }
             let maskPointer = maskData.bytes.assumingMemoryBound(to: Float.self)
-            let maskValues = [Float](UnsafeBufferPointer<Float>(
+            let allMaskValues = [Float](UnsafeBufferPointer<Float>(
                 start: maskPointer,
                 count: maskData.length / MemoryLayout<Float>.size
             ))
-            guard maskValues.count >= maskWidth * maskHeight else { return nil }
+            let planeSize = maskWidth * maskHeight
+            guard allMaskValues.count >= planeSize else { return nil }
             let tapMaskPoint = CGPoint(
                 x: modelX * CGFloat(maskWidth) / CGFloat(inputSize),
                 y: modelY * CGFloat(maskHeight) / CGFloat(inputSize)
             )
+            // The decoder may return several candidate masks. Selecting the
+            // first plane is unreliable for small objects, because that plane
+            // can be the broad foreground proposal. Choose the proposal whose
+            // raw mask score is strongest exactly at the user's tap.
+            let tapX = min(max(Int(tapMaskPoint.x.rounded()), 0), maskWidth - 1)
+            let tapY = min(max(Int(tapMaskPoint.y.rounded()), 0), maskHeight - 1)
+            let candidateCount = max(1, allMaskValues.count / planeSize)
+            let selectedCandidate = (0..<candidateCount).max { lhs, rhs in
+                let left = allMaskValues[lhs * planeSize + tapY * maskWidth + tapX]
+                let right = allMaskValues[rhs * planeSize + tapY * maskWidth + tapX]
+                return left < right
+            } ?? 0
+            let maskStart = selectedCandidate * planeSize
+            let maskValues = Array(allMaskValues[maskStart..<min(maskStart + planeSize, allMaskValues.count)])
+            guard maskValues.count == planeSize else { return nil }
             return render(
                 maskValues: maskValues,
                 maskWidth: maskWidth,
