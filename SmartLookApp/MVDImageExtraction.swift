@@ -32,9 +32,16 @@ enum MVDTouchImageExtractor {
 
     static func extractComponentAroundTouch(_ image: UIImage, pixelPoint: CGPoint) async -> UIImage? {
         let source = normalizedImage(image)
+        let size = pixelSize(of: source)
+        guard size.width > 0, size.height > 0 else { return nil }
+        // The touch view reports source pixels; MobileSAM expects normalized coordinates.
+        let normalizedPoint = CGPoint(
+            x: min(max(pixelPoint.x / size.width, 0), 1),
+            y: min(max(pixelPoint.y / size.height, 0), 1)
+        )
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let isolated = MVDMobileSAM.shared.extract(source, normalizedPoint: pixelPoint)
+                let isolated = MVDMobileSAM.shared.extract(source, normalizedPoint: normalizedPoint)
                 continuation.resume(returning: isolated)
             }
         }
