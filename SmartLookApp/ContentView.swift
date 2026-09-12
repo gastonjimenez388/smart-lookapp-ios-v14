@@ -1810,16 +1810,15 @@ private struct VisionExtractionView: View {
         guard !isProcessing else { return }
         isProcessing = true
         extractionMessage = "Segmenting piece…"
-        let pixelSize = MVDTouchImageExtractor.pixelSize(of: visionImage)
-        let pixelPoint = CGPoint(
-            x: min(max(point.x * pixelSize.width, 0), max(pixelSize.width - 1, 0)),
-            y: min(max(point.y * pixelSize.height, 0), max(pixelSize.height - 1, 0))
-        )
+        // Match Android: run MobileSAM on the complete normalized image and
+        // convert the normalized tap inside the model, preserving context
+        // around the selected part. A local crop can merge the tapped piece
+        // with adjacent foreground components.
         DispatchQueue.global(qos: .userInitiated).async {
             let promptResult = autoreleasepool {
-                MVDTouchImageExtractor.extractComponentAroundTouchSync(
+                MVDMobileSAM.shared.extract(
                     visionImage,
-                    pixelPoint: pixelPoint
+                    normalizedPoint: point
                 )
             }
             let fallbackResult = autoreleasepool {
