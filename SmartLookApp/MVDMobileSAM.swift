@@ -149,11 +149,15 @@ final class MVDMobileSAM {
             let tapX = min(max(Int(tapMaskPoint.x.rounded()), 0), maskWidth - 1)
             let tapY = min(max(Int(tapMaskPoint.y.rounded()), 0), maskHeight - 1)
             let candidateCount = max(1, allMaskValues.count / planeSize)
-            let selectedCandidate = (0..<candidateCount).max { lhs, rhs in
-                let left = allMaskValues[lhs * planeSize + tapY * maskWidth + tapX]
-                let right = allMaskValues[rhs * planeSize + tapY * maskWidth + tapX]
-                return left < right
-            } ?? 0
+            var selectedCandidate = 0
+            var bestCandidateScore = -Float.greatestFiniteMagnitude
+            for candidate in 0..<candidateCount {
+                let score = allMaskValues[candidate * planeSize + tapY * maskWidth + tapX]
+                if score > bestCandidateScore {
+                    bestCandidateScore = score
+                    selectedCandidate = candidate
+                }
+            }
             let maskStart = selectedCandidate * planeSize
             let maskValues = Array(allMaskValues[maskStart..<min(maskStart + planeSize, allMaskValues.count)])
             guard maskValues.count == planeSize else { return nil }
