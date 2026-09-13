@@ -69,31 +69,30 @@ final class MVDMobileSAM {
             let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
             let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
 
-            // Match Android's positive/negative prompt flow. The ring of
-            // negative points excludes adjacent pieces in the same foreground
-            // group while the center point selects the requested part.
+
+            // Match Android's positive/negative prompt flow.
             let radius: CGFloat = 0.04
-            let negativePoints = [
+            let ring: [CGPoint] = [
                 CGPoint(x: normalizedPoint.x - radius, y: normalizedPoint.y - radius),
                 CGPoint(x: normalizedPoint.x + radius, y: normalizedPoint.y - radius),
                 CGPoint(x: normalizedPoint.x - radius, y: normalizedPoint.y + radius),
                 CGPoint(x: normalizedPoint.x + radius, y: normalizedPoint.y + radius)
-            ].filter { $0.x >= 0 && $0.x <= 1 && $0.y >= 0 && $0.y <= 1 }
-            let promptPoints = [normalizedPoint] + negativePoints
-            let modelPoints = promptPoints.map { prompt in
-                [
-                    Float(min(max(prompt.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))),
-                    Float(min(max(prompt.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1)))
-                ]
-            }.flatMap { $0 }
-            let pointCoords = try makeTensor(
-                values: modelPoints,
-                shape: [1, promptPoints.count, 2]
-            )
-            let pointLabels = try makeTensor(
-                values: [1] + Array(repeating: -1, count: negativePoints.count),
-                shape: [1, promptPoints.count]
-            )
+            ]
+            var negativePoints: [CGPoint] = []
+            for candidate in ring {
+                if candidate.x >= 0 && candidate.x <= 1 && candidate.y >= 0 && candidate.y <= 1 { negativePoints.append(candidate) }
+            }
+            let promptPoints: [CGPoint] = [normalizedPoint] + negativePoints
+            var modelPoints: [Float] = []
+            modelPoints.reserveCapacity(promptPoints.count * 2)
+            for prompt in promptPoints {
+                let px = prompt.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX)
+                let py = prompt.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY)
+                modelPoints.append(Float(min(max(px, 0), CGFloat(inputSize - 1))))
+                modelPoints.append(Float(min(max(py, 0), CGFloat(inputSize - 1))))
+            }
+            let pointCoords = try makeTensor(values: modelPoints, shape: [1, promptPoints.count, 2])
+            let pointLabels = try makeTensor(values: [Float(1)] + Array(repeating: Float(-1), count: negativePoints.count), shape: [1, promptPoints.count])
             let maskInput = try makeTensor(
                 values: Array(repeating: 0, count: 256 * 256),
                 shape: [1, 1, 256, 256]
