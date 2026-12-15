@@ -1,5 +1,6 @@
 Pod::Spec.new do |s|
   s.name = 'onnxruntime-c'
+  s.module_name = 'onnxruntime_c'
   s.version = '1.15.1'
   s.summary = 'ONNX Runtime C API for iOS'
   s.authors = { 'Microsoft' => 'https://github.com/microsoft/onnxruntime' }
@@ -14,4 +15,7 @@ Pod::Spec.new do |s|
   s.source_files = 'Headers/**/*.h'
   s.public_header_files = 'Headers/**/*.h'
   s.header_mappings_dir = 'Headers'
+  s.pod_target_xcconfig = {
+    'DEFINES_MODULE' => 'YES'
+  }
 end

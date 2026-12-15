@@ -1,5 +1,6 @@
 Pod::Spec.new do |s|
   s.name = 'onnxruntime-objc'
+  s.module_name = 'onnxruntime_objc'
   s.version = '1.15.1'
   s.summary = 'ONNX Runtime Objective-C API for iOS'
   s.authors = { 'Microsoft' => 'https://github.com/microsoft/onnxruntime' }
@@ -15,6 +16,7 @@ Pod::Spec.new do |s|
   s.header_mappings_dir = 'objectivec/include'
   s.dependency 'onnxruntime-c', '1.15.1'
   s.pod_target_xcconfig = {
+    'DEFINES_MODULE' => 'YES',
     'HEADER_SEARCH_PATHS' => '$(inherited) "${PODS_TARGET_SRCROOT}/objectivec/include"'
   }
 end
