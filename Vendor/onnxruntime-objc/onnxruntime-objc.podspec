@@ -17,6 +17,8 @@ Pod::Spec.new do |s|
   s.dependency 'onnxruntime-c', '1.15.1'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
+    'CLANG_CXX_LIBRARY' => 'libc++',
     'HEADER_SEARCH_PATHS' => '$(inherited) "${PODS_TARGET_SRCROOT}/objectivec/include"'
   }
 end
