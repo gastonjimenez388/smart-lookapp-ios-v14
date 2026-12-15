@@ -1,4 +1,0 @@
-module onnxruntime_objc {
-  umbrella header "objectivec/include/onnxruntime.h"
-  export *
-}

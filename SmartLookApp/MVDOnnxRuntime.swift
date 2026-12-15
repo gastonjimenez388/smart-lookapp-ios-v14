@@ -1,6 +1,5 @@
 import Foundation
 import UIKit
-import onnxruntime_objc
 
 /// Local ONNX Runtime adapter. Models and inference stay on the iPad.
 final class MVDOnnxEmbedding {

@@ -1,6 +1,5 @@
 import Foundation
 import UIKit
-import onnxruntime_objc
 
 /// MobileSAM promptable segmenter. This is the iOS counterpart of Android's
 /// SmartSegmentEngine: one positive tap is sent to the encoder/decoder pair,

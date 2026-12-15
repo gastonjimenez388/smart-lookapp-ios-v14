@@ -14,7 +14,6 @@ Pod::Spec.new do |s|
   s.source_files = 'objectivec/**/*.{h,mm}'
   s.public_header_files = 'objectivec/include/**/*.h'
   s.header_mappings_dir = 'objectivec/include'
-  s.module_map = 'module.modulemap'
   s.dependency 'onnxruntime-c', '1.15.1'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
