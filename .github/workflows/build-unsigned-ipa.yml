@@ -2,13 +2,6 @@ name: Build unsigned iOS V14 IPA
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "SmartLookApp/**"
-      - "SmartLookApp.xcodeproj/**"
-      - "Podfile"
-      - "Vendor/**"
-      - ".github/workflows/build-unsigned-ipa.yml"
 
 permissions:
   contents: write
@@ -23,10 +16,13 @@ jobs:
       - name: Install ONNX Runtime dependency
         run: |
           set -euo pipefail
+          archive="$RUNNER_TEMP/onnxruntime-c-1.15.1.zip"
           curl --fail --location --retry 3 \
-            --output /tmp/onnxruntime-c-1.15.1.zip \
+            --output "$archive" \
             https://github.com/turzi-org/ios-vendor-pods/releases/download/onnxruntime-1.15.1/pod-archive-onnxruntime-c-1.15.1.zip
-          unzip -q -o /tmp/onnxruntime-c-1.15.1.zip -d Vendor/onnxruntime-c
+          printf '%s  %s\n' '8498752030e3c50d18c36335e1ad0460cb426c244d878f874a81b21d8780ff8c' "$archive" | shasum -a 256 -c -
+          unzip -q -o "$archive" 'onnxruntime.xcframework/*' -d Vendor/onnxruntime-c
+          test -s Vendor/onnxruntime-c/onnxruntime.xcframework/ios-arm64/onnxruntime.framework/onnxruntime
           pod install --repo-update
           unzip -o SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
 
@@ -39,6 +35,7 @@ jobs:
             -workspace SmartLookApp.xcworkspace \
             -scheme SmartLookApp \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -configuration Release \
             -derivedDataPath build/DerivedData \
             CONFIGURATION_BUILD_DIR="$PWD/build/App" \
@@ -57,7 +54,15 @@ jobs:
           set -euo pipefail
           mkdir -p build/Payload
           cp -R build/App/SmartLookApp.app build/Payload/
+          app=build/Payload/SmartLookApp.app
+          plutil -lint "$app/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo -verify_arch arm64 "$app/$executable"
+          for resource in SmartLookAppLogo.png mobile_sam.onnx mobile_sam_encoder.onnx mobilenetv2_embedding.onnx mobilenetv2_embedding.onnx.data; do
+            test -s "$app/$resource"
+          done
           (cd build && /usr/bin/zip -qry SmartLookApp-unsigned.ipa Payload)
+          unzip -tq build/SmartLookApp-unsigned.ipa
 
       - name: Publish IPA release
         env:
@@ -67,6 +72,7 @@ jobs:
           tag="ios-v14.0.0-build-${GITHUB_RUN_NUMBER}"
           gh release create "$tag" build/SmartLookApp-unsigned.ipa \
             --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
             --title "SmartLookApp iOS V14 build ${GITHUB_RUN_NUMBER}" \
             --notes "Unsigned IPA generated from the published iOS V14 branch." \
             --prerelease
