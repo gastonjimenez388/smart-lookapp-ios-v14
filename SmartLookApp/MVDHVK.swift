@@ -74,6 +74,18 @@ struct MVDHVKDocumentRef: Codable, Hashable, Identifiable {
         isMagicWandEnabled = try values.decodeIfPresent(Bool.self, forKey: .isMagicWandEnabled)
         semanticEmbedding = try values.decodeIfPresent([Float].self, forKey: .semanticEmbedding)
     }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(type, forKey: .type)
+        try values.encode(url, forKey: .url)
+        try values.encode(ata, forKey: .ata)
+        try values.encode(subAta, forKey: .subAta)
+        try values.encodeIfPresent(magicWandTarget, forKey: .magicWandTarget)
+        try values.encodeIfPresent(isMagicWandEnabled, forKey: .isMagicWandEnabled)
+        try values.encodeIfPresent(semanticEmbedding, forKey: .semanticEmbedding)
+    }
 }
 
 enum MVDHVKSourceRole: String, Codable {
