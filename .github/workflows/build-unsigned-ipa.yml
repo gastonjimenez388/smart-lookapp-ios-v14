@@ -23,6 +23,10 @@ jobs:
       - name: Install ONNX Runtime dependency
         run: |
           set -euo pipefail
+          curl --fail --location --retry 3 \
+            --output /tmp/onnxruntime-c-1.15.1.zip \
+            https://github.com/turzi-org/ios-vendor-pods/releases/download/onnxruntime-1.15.1/pod-archive-onnxruntime-c-1.15.1.zip
+          unzip -q -o /tmp/onnxruntime-c-1.15.1.zip -d Vendor/onnxruntime-c
           pod install --repo-update
           unzip -o SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
 
