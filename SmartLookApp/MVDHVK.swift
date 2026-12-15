@@ -241,6 +241,11 @@ final class MVDAdaptiveLearningEngine {
         lock.lock()
         defer { lock.unlock() }
         var state = readState(scope)
+        if let data = try? JSONEncoder().encode(state) {
+            let url = rollbackURL(scope: scope)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
 
         // Rehearsal protects prior learning from catastrophic forgetting.
         let oldSamples = readBuffer(scope).suffix(replayCount)
@@ -252,6 +257,16 @@ final class MVDAdaptiveLearningEngine {
         appendHistory(MVDRehearsalSample(timestamp: Int64(Date().timeIntervalSince1970 * 1000),
                                          scope: scope, trainingId: trainingId,
                                          features: features, label: label, loss: loss), scope: scope)
+    }
+
+    /// Restores the last pre-update state for this isolated scope. The
+    /// original feedback history and HVK vectors remain untouched.
+    func rollbackLast(scope: String) {
+        lock.lock(); defer { lock.unlock() }
+        let url = rollbackURL(scope: scope)
+        guard let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(MVDAdaptiveLearningState.self, from: data) else { return }
+        writeState(snapshot, scope: scope)
     }
 
     private func apply(_ features: [Float], label: Float, to state: inout MVDAdaptiveLearningState) {
@@ -295,6 +310,8 @@ final class MVDAdaptiveLearningEngine {
         if let data = try? JSONEncoder().encode(state) { try? data.write(to: url, options: .atomic) }
     }
 
+    private func rollbackURL(scope: String) -> URL { baseURL(scope: scope).appendingPathComponent("rollback_state.json") }
+
     private func readBuffer(_ scope: String) -> [MVDRehearsalSample] {
         guard let data = try? Data(contentsOf: bufferURL(scope: scope)),
               let value = try? JSONDecoder().decode([MVDRehearsalSample].self, from: data) else { return [] }
@@ -333,6 +350,113 @@ final class MVDAdaptiveLearningEngine {
     }
     private static func dot(_ lhs: [Float], _ rhs: [Float]) -> Float { zip(lhs, rhs).reduce(0) { $0 + $1.0 * $1.1 } }
     private static func relu(_ value: Float) -> Float { max(0, value) }
+}
+
+enum MVDHVKPackageError: LocalizedError {
+    case incomplete([String])
+    var errorDescription: String? {
+        if case let .incomplete(reasons) = self { return "HVK package protected: \(reasons.joined(separator: ", "))" }
+        return "HVK package rejected."
+    }
+}
+
+/// Server-bound package gate. Partial LE/CE/PE/SE packages never enter the
+/// trainer outbox; this prevents incomplete knowledge from reaching the hub.
+enum MVDHVKPackageGuard {
+    static func validate(_ payload: MVDTrainingPayload) -> [String] {
+        var reasons: [String] = []
+        if payload.hvkTrainingId?.isEmpty != false { reasons.append("missing trainingId") }
+        if payload.sharedLocationId?.isEmpty != false { reasons.append("missing LocationID") }
+        if payload.customerCode.isEmpty || payload.manufacturer.isEmpty || payload.model.isEmpty || payload.model == "N/A" {
+            reasons.append("missing aircraft scope")
+        }
+        if payload.hvkDocuments.isEmpty { reasons.append("missing document") }
+        let states = payload.hvkLayerStates ?? [:]
+        for layer in MVDHVKLayer.allCases where states[layer.rawValue] != "READY" { reasons.append("\(layer.rawValue) incomplete") }
+        if payload.imageEmbeddings.isEmpty { reasons.append("missing embeddings") }
+        return reasons
+    }
+}
+
+struct MVDTrainerOutboxPackage: Codable, Identifiable {
+    var id: String { packageId }
+    var schemaVersion: Int = 1
+    var packageId: String
+    var createdAtEpochMs: Int64
+    var customer: String
+    var manufacturer: String
+    var model: String
+    var payload: MVDTrainingPayload
+}
+
+/// Additive trainer outbox. Packages are embeddings-only and partitioned by
+/// customer/manufacturer/model, so the same aircraft model never mixes neural
+/// experience between clients.
+enum MVDTrainerOutbox {
+    static func enqueue(_ payload: MVDTrainingPayload) throws -> URL {
+        let reasons = MVDHVKPackageGuard.validate(payload)
+        guard reasons.isEmpty else { throw MVDHVKPackageError.incomplete(reasons) }
+        let package = MVDTrainerOutboxPackage(
+            packageId: payload.hvkTrainingId ?? payload.id,
+            createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            customer: payload.customerCode, manufacturer: payload.manufacturer,
+            model: payload.model, payload: payload
+        )
+        let folder = baseURL().appendingPathComponent(scope(payload), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("\(package.packageId).json")
+        let data = try JSONEncoder().encode(package)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    static func pendingPackages() -> [URL] {
+        let root = baseURL()
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [] }
+        return enumerator.compactMap {
+            guard let url = $0 as? URL, url.pathExtension == "json", !url.pathComponents.contains("Sent") else { return nil }
+            return url
+        }
+    }
+
+    static func markSent(_ url: URL) throws {
+        let sent = url.deletingLastPathComponent().appendingPathComponent("Sent", isDirectory: true)
+        try FileManager.default.createDirectory(at: sent, withIntermediateDirectories: true)
+        let destination = sent.appendingPathComponent(url.lastPathComponent)
+        try FileManager.default.copyItem(at: url, to: destination)
+        try FileManager.default.removeItem(at: url)
+    }
+
+    private static func scope(_ payload: MVDTrainingPayload) -> String {
+        [payload.customerCode, payload.manufacturer, payload.model]
+            .map { $0.replacingOccurrences(of: "/", with: "_") }
+            .joined(separator: "_")
+    }
+
+    private static func baseURL() -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SmartLookApp/TrainerOutbox", isDirectory: true)
+    }
+}
+
+/// Append-only local memory of accepted HVK payloads. It is intentionally
+/// separate from the searchable index and survives later library updates.
+enum MVDHVKMemoryStore {
+    static func append(_ payload: MVDTrainingPayload) {
+        guard MVDHVKPackageGuard.validate(payload).isEmpty else { return }
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SmartLookApp/KnowledgeMemory", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        let file = folder.appendingPathComponent("\(payload.customerCode)_\(payload.manufacturer)_\(payload.model).jsonl")
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile(); handle.write(data); handle.write("\n".data(using: .utf8)!); handle.closeFile()
+        } else {
+            var initial = data
+            initial.append("\n".data(using: .utf8)!)
+            try? initial.write(to: file, options: .atomic)
+        }
+    }
 }
 
 /// Reader for the complete local HVK hierarchy.  It never replaces previous

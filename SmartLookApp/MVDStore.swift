@@ -1089,11 +1089,26 @@ final class MVDLocalStore: ObservableObject {
     }
 
     func saveTraining(_ payload: MVDTrainingPayload) {
-        training.removeAll { $0.id == payload.id }
-        training.append(payload)
+        var stored = payload
+        if let previous = training.first(where: { $0.hvkTrainingId == payload.hvkTrainingId && payload.hvkTrainingId != nil }) {
+            var states = previous.hvkLayerStates ?? [:]
+            for (key, value) in payload.hvkLayerStates ?? [:] { states[key] = value }
+            stored.hvkLayerStates = states
+            stored.hvkDocuments = Array(Set(previous.hvkDocuments + payload.hvkDocuments))
+            stored.imageEmbeddings = previous.imageEmbeddings + payload.imageEmbeddings
+            stored.hvkSemanticFingerprint = payload.hvkSemanticFingerprint ?? previous.hvkSemanticFingerprint
+            stored.hvkSemanticEmbedding = payload.hvkSemanticEmbedding ?? previous.hvkSemanticEmbedding
+        }
+        training.removeAll { $0.id == stored.id || ($0.hvkTrainingId != nil && $0.hvkTrainingId == stored.hvkTrainingId) }
+        training.append(stored)
+        // HVK memory and trainer packages are additive. Legacy V13 payloads
+        // continue to save normally, while incomplete HVK records are kept
+        // local and are refused by the outbox guard.
+        MVDHVKMemoryStore.append(stored)
+        if stored.hvkTrainingId != nil { try? MVDTrainerOutbox.enqueue(stored) }
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TrainingData", isDirectory: true)
-            .appendingPathComponent(payload.aircraftNose, isDirectory: true)
+            .appendingPathComponent(stored.aircraftNose, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(training) {
             try? data.write(to: folder.appendingPathComponent("training-index.json"), options: .atomic)
