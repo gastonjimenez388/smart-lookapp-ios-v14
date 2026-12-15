@@ -890,6 +890,11 @@ private struct MVDImagePreview: View {
     }
 }
 
+private struct MVDLayerExtractionRequest: Identifiable {
+    let id = UUID()
+    let layer: MVDHVKLayer
+}
+
 private enum MOCIssueSender {
     private static let hubURL = URL(string: "https://aeronexares.tail027590.ts.net")!
 
@@ -1712,6 +1717,13 @@ struct TrainingView: View {
     @State private var hvkStatus = ""
     @State private var hvkTrainingId = "TRN-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
     @State private var hvkLayerStates: [String: String] = ["LE": "EMPTY", "CE": "PENDING", "PE": "PENDING", "SE": "PENDING"]
+    /// Preparation reel. These images are the visual context and remain
+    /// available while the trainer prepares each HVK layer.
+    @State private var preparationImages: [UIImage] = []
+    /// One independent extraction collection per layer. Changing LE/CE/PE
+    /// never clears another layer's extraction.
+    @State private var extractedImagesByLayer: [MVDHVKLayer: [UIImage]] = [:]
+    @State private var extractionRequest: MVDLayerExtractionRequest?
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         let limited = Array(items.prefix(10))
@@ -1725,11 +1737,13 @@ struct TrainingView: View {
             var savedCount = 0
             var extractedParts: [String] = []
             var savedURLs: [URL] = []
+            var savedImages: [UIImage] = []
             for (index, item) in limited.enumerated() {
                 if let data = try? await item.loadTransferable(type: Data.self) {
                     let destination = folder.appendingPathComponent("local-photo-\(index + 1).jpg")
                     try? data.write(to: destination, options: .atomic)
                     savedURLs.append(destination)
+                    if let image = UIImage(data: data) { savedImages.append(image) }
                     let text = await MVDLocalExtraction.text(from: data)
                     if !text.isEmpty { extractedParts.append(text) }
                     savedCount += 1
@@ -1739,6 +1753,7 @@ struct TrainingView: View {
             let finalText = extractedParts.joined(separator: " ")
             await MainActor.run {
                 importedPhotoURLs = savedURLs
+                preparationImages = savedImages
                 extractedText = finalText
                 photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)."
             }
@@ -1762,8 +1777,20 @@ struct TrainingView: View {
     private func saveV14Training() {
         guard session.role.uppercased() == "TRAINER" else { hvkStatus = "TRAINER LOGIN REQUIRED"; return }
         guard let location = MVDHVKLocationCatalog.find(hvkLocationId) else { hvkStatus = "SELECT A CONTROLLED LE LOCATION"; return }
-        let images = importedPhotoURLs.compactMap { UIImage(contentsOfFile: $0.path) }
-        guard !images.isEmpty else { hvkStatus = "LOAD AT LEAST ONE IMAGE"; return }
+        let contextImages = preparationImages.isEmpty
+            ? importedPhotoURLs.compactMap { UIImage(contentsOfFile: $0.path) }
+            : preparationImages
+        guard !contextImages.isEmpty else { hvkStatus = "LOAD AT LEAST ONE IMAGE IN THE REEL"; return }
+        let extracted = extractedImagesByLayer[hvkLayer] ?? []
+        guard !extracted.isEmpty else {
+            hvkStatus = "EXTRACT THE \(hvkLayer.rawValue) REFERENCE FROM THE REEL FIRST"
+            return
+        }
+        // The embedding receives context plus the selected reference. The
+        // reference is shown above the layer button, while the original
+        // photographs remain available as context in the preparation reel.
+        let images = contextImages + extracted
+        let imageFiles = importedPhotoNames + extracted.enumerated().map { "\(hvkLayer.rawValue.lowercased())-extraction-\($0.offset + 1)" }
         hvkStatus = "CREATING \(hvkLayer.rawValue) + SE…"
         hvkLayerStates[hvkLayer.rawValue] = "READY"
         let contextOption = MVDHVKContextCatalog.all.first { $0.name == hvkContextName }
@@ -1799,7 +1826,7 @@ struct TrainingView: View {
                     payload: payload, layer: hvkLayer, location: location,
                     customer: payload.customerCode, manufacturer: payload.manufacturer,
                     model: payload.model, aircraftNose: session.nose,
-                    images: images, imageFiles: importedPhotoNames, documents: hvkDocuments
+                    images: images, imageFiles: imageFiles, documents: hvkDocuments
                 )
                 let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent("TrainingData/\(payload.customerCode)/\(payload.manufacturer)/\(payload.model)", isDirectory: true)
@@ -1824,7 +1851,69 @@ struct TrainingView: View {
         let destination = folder.appendingPathComponent("camera-photo-\(index).jpg")
         try? data.write(to: destination, options: .atomic)
         importedPhotoNames.append("camera-photo-\(index)")
+        if let captured = UIImage(contentsOfFile: destination.path) {
+            preparationImages.append(captured)
+        }
+        importedPhotoURLs.append(destination)
         photoStatus = "Camera photo staged locally for \(session.nose)."
+    }
+
+    private func openExtraction(for layer: MVDHVKLayer) {
+        guard !preparationImages.isEmpty else {
+            hvkStatus = "LOAD IMAGES INTO THE PREPARATION REEL FIRST"
+            return
+        }
+        extractionRequest = MVDLayerExtractionRequest(layer: layer)
+    }
+
+    private func layerPreview(_ layer: MVDHVKLayer) -> UIImage? {
+        extractedImagesByLayer[layer]?.last
+    }
+
+    @ViewBuilder
+    private func layerCard(_ layer: MVDHVKLayer) -> some View {
+        VStack(spacing: 6) {
+            if let image = layerPreview(layer) {
+                Image(uiImage: image)
+                    .resizable().scaledToFit()
+                    .frame(height: 76)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+            } else {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Color.black.opacity(0.35))
+                    .frame(height: 76)
+                    .overlay(Text("NO EXTRACTION").font(.caption2).foregroundStyle(.secondary))
+            }
+            if layer == .SE {
+                Text("SE AUTO").font(.headline.weight(.bold)).foregroundStyle(.secondary)
+            } else {
+                Button(layer.rawValue) {
+                    hvkLayer = layer
+                    saveV14Training()
+                }
+                .font(.headline.weight(.bold))
+                .buttonStyle(.plain)
+            }
+            Text(hvkLayerStates[layer.rawValue] ?? "EMPTY")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle((hvkLayerStates[layer.rawValue] == "READY") ? .green : .secondary)
+            if layer != .SE {
+                Button("AI EXTRACT") { openExtraction(for: layer) }
+                    .font(.caption2.weight(.bold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(.purple)
+            } else {
+                Text("GENERATED FROM METADATA")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     var body: some View {
@@ -1846,10 +1935,31 @@ struct TrainingView: View {
                 }
                 .onChange(of: selectedPhotos) { newItems in importPhotos(newItems) }
                 if importedPhotoNames.isEmpty {
-                    Text("Photos remain local to this device in this MVD step.").font(.caption).foregroundStyle(.secondary)
+                    Text("Add as many context photos as needed to the preparation reel.")
+                        .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    ForEach(importedPhotoNames, id: \.self) { name in
-                        Text(name).font(.caption).foregroundStyle(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(preparationImages.enumerated()), id: \.offset) { index, image in
+                                VStack(spacing: 3) {
+                                    Image(uiImage: image)
+                                        .resizable().scaledToFill()
+                                        .frame(width: 88, height: 64)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                                    Text(index < importedPhotoNames.count ? importedPhotoNames[index] : "CONTEXT")
+                                        .font(.caption2).lineLimit(1)
+                                }
+                            }
+                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 10, matching: .images) {
+                                VStack(spacing: 4) {
+                                    Image(systemName: "plus").font(.title3)
+                                    Text("ADD").font(.caption2.weight(.bold))
+                                }
+                                .frame(width: 88, height: 64)
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
                     Text(photoStatus).font(.caption).foregroundStyle(.green)
                     if !extractedText.isEmpty {
@@ -1861,12 +1971,15 @@ struct TrainingView: View {
             }
             if session.role.uppercased() == "TRAINER" {
                 Section("HVK V14 TRAINING") {
-                    Picker("LAYER", selection: $hvkLayer) {
+                    HStack(spacing: 6) {
                         ForEach(MVDHVKLayer.allCases, id: \.self) { layer in
-                            Text(layer.rawValue).tag(layer)
+                            layerCard(layer)
+                                .contentShape(Rectangle())
+                                .onTapGesture { hvkLayer = layer }
                         }
                     }
-                    .pickerStyle(.segmented)
+                    Text("Tap AI EXTRACT on the layer you are preparing. Only its extracted reference appears above that layer; the preparation reel remains the shared context.")
+                        .font(.caption2).foregroundStyle(.secondary)
                     Picker("LE LOCATION", selection: $hvkLocationId) {
                         Text("SELECT CONTROLLED LOCATION").tag("")
                         ForEach(MVDHVKLocationCatalog.all) { option in
@@ -1958,6 +2071,13 @@ struct TrainingView: View {
             CameraPicker { image in
                 if let image { saveCapturedImage(image) }
                 showCamera = false
+            }
+        }
+        .sheet(item: $extractionRequest) { request in
+            MVDImageExtractionSheet(images: preparationImages) { results in
+                extractedImagesByLayer[request.layer] = results.map(\.image)
+                hvkLayer = request.layer
+                hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
             }
         }
     }
