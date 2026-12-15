@@ -34,30 +34,17 @@ enum MVDTouchImageExtractor {
         let source = normalizedImage(image)
         let size = pixelSize(of: source)
         guard size.width > 0, size.height > 0 else { return nil }
-        // Small parts occupy too few pixels when SAM sees the whole photo.
-        // Run the model on a generous local window around the touch so the
-        // selected part has enough resolution, while keeping all nearby pieces
-        // that belong to the same assembly.
-        guard let sourceCGImage = source.cgImage else { return nil }
-        let windowWidth = max(1, min(Int(size.width), Int(size.width * 0.52)))
-        let windowHeight = max(1, min(Int(size.height), Int(size.height * 0.52)))
-        let centerX = min(max(Int(pixelPoint.x.rounded()), 0), sourceCGImage.width - 1)
-        let centerY = min(max(Int(pixelPoint.y.rounded()), 0), sourceCGImage.height - 1)
-        let left = min(max(centerX - windowWidth / 2, 0), sourceCGImage.width - windowWidth)
-        let top = min(max(centerY - windowHeight / 2, 0), sourceCGImage.height - windowHeight)
-        let cropRect = CGRect(x: left, y: top, width: windowWidth, height: windowHeight)
-        guard let croppedCGImage = sourceCGImage.cropping(to: cropRect) else { return nil }
-        let localSource = UIImage(cgImage: croppedCGImage, scale: 1, orientation: .up)
+        // Android sends the complete source bitmap to MobileSAM. The model
+        // performs its own 1024 px letterbox and maps the tap into that same
+        // coordinate system. Cropping before inference changes the geometry
+        // and can turn the result into a rectangular zoom instead of a mask.
         let localPoint = CGPoint(
-            x: min(max(CGFloat(centerX - left) / CGFloat(windowWidth), 0), 1),
-            y: min(max(CGFloat(centerY - top) / CGFloat(windowHeight), 0), 1)
+            x: min(max(pixelPoint.x / max(size.width, 1), 0), 1),
+            y: min(max(pixelPoint.y / max(size.height, 1), 0), 1)
         )
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                // Always use the enlarged touch window for this flow. A full
-                // frame pass can look compact while still containing the wrong
-                // object, which is especially common with small parts.
-                let isolated = MVDMobileSAM.shared.extract(localSource, normalizedPoint: localPoint)
+                let isolated = MVDMobileSAM.shared.extract(source, normalizedPoint: localPoint)
                 continuation.resume(returning: isolated)
             }
         }
@@ -69,21 +56,12 @@ enum MVDTouchImageExtractor {
     static func extractComponentAroundTouchSync(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
         let source = normalizedImage(image)
         let size = pixelSize(of: source)
-        guard size.width > 0, size.height > 0, let sourceCGImage = source.cgImage else { return nil }
-        let windowWidth = max(1, min(Int(size.width), Int(size.width * 0.52)))
-        let windowHeight = max(1, min(Int(size.height), Int(size.height * 0.52)))
-        let centerX = min(max(Int(pixelPoint.x.rounded()), 0), sourceCGImage.width - 1)
-        let centerY = min(max(Int(pixelPoint.y.rounded()), 0), sourceCGImage.height - 1)
-        let left = min(max(centerX - windowWidth / 2, 0), sourceCGImage.width - windowWidth)
-        let top = min(max(centerY - windowHeight / 2, 0), sourceCGImage.height - windowHeight)
-        let rect = CGRect(x: left, y: top, width: windowWidth, height: windowHeight)
-        guard let cropped = sourceCGImage.cropping(to: rect) else { return nil }
-        let localSource = UIImage(cgImage: cropped, scale: 1, orientation: .up)
+        guard size.width > 0, size.height > 0 else { return nil }
         let localPoint = CGPoint(
-            x: min(max(CGFloat(centerX - left) / CGFloat(windowWidth), 0), 1),
-            y: min(max(CGFloat(centerY - top) / CGFloat(windowHeight), 0), 1)
+            x: min(max(pixelPoint.x / max(size.width, 1), 0), 1),
+            y: min(max(pixelPoint.y / max(size.height, 1), 0), 1)
         )
-        return MVDMobileSAM.shared.extract(localSource, normalizedPoint: localPoint)
+        return MVDMobileSAM.shared.extract(source, normalizedPoint: localPoint)
     }
 
     static func cropAroundTouch(_ image: UIImage, pixelPoint: CGPoint) -> UIImage? {
@@ -404,9 +382,6 @@ struct MVDImageExtractionSheet: View {
         selectedPixelPoint = pixelPoint
         let index = activeIndex
 
-        if let fallback = MVDTouchImageExtractor.cropAroundTouch(image, pixelPoint: pixelPoint) {
-            extractedImages[index] = fallback
-        }
         isSegmenting = true
 
         Task {

@@ -69,19 +69,9 @@ final class MVDMobileSAM {
             let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
 
 
-            // Match Android's positive/negative prompt flow.
-            let radius: CGFloat = 0.04
-            let ring: [CGPoint] = [
-                CGPoint(x: normalizedPoint.x - radius, y: normalizedPoint.y - radius),
-                CGPoint(x: normalizedPoint.x + radius, y: normalizedPoint.y - radius),
-                CGPoint(x: normalizedPoint.x - radius, y: normalizedPoint.y + radius),
-                CGPoint(x: normalizedPoint.x + radius, y: normalizedPoint.y + radius)
-            ]
-            var negativePoints: [CGPoint] = []
-            for candidate in ring {
-                if candidate.x >= 0 && candidate.x <= 1 && candidate.y >= 0 && candidate.y <= 1 { negativePoints.append(candidate) }
-            }
-            let promptPoints: [CGPoint] = [normalizedPoint] + negativePoints
+            // Match Android exactly for the initial extraction: one positive
+            // point, no synthetic ring and no padded negative prompts.
+            let promptPoints: [CGPoint] = [normalizedPoint]
             var modelPoints: [Float] = []
             modelPoints.reserveCapacity(promptPoints.count * 2)
             for prompt in promptPoints {
@@ -91,7 +81,7 @@ final class MVDMobileSAM {
                 modelPoints.append(Float(min(max(py, 0), CGFloat(inputSize - 1))))
             }
             let pointCoords = try makeTensor(values: modelPoints, shape: [1, promptPoints.count, 2])
-            let pointLabels = try makeTensor(values: [Float(1)] + Array(repeating: Float(-1), count: negativePoints.count), shape: [1, promptPoints.count])
+            let pointLabels = try makeTensor(values: [Float(1)], shape: [1, promptPoints.count])
             let maskInput = try makeTensor(
                 values: Array(repeating: 0, count: 256 * 256),
                 shape: [1, 1, 256, 256]
