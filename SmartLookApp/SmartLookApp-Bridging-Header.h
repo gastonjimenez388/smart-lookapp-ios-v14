@@ -1,1 +1,1 @@
-#import <onnxruntime.h>
+#import "../Vendor/onnxruntime-objc/objectivec/include/onnxruntime.h"
