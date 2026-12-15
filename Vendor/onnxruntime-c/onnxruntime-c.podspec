@@ -2,6 +2,7 @@ Pod::Spec.new do |s|
   s.name = 'onnxruntime-c'
   s.version = '1.15.1'
   s.summary = 'ONNX Runtime C API for iOS'
+  s.authors = { 'Microsoft' => 'https://github.com/microsoft/onnxruntime' }
   s.license = { :type => 'MIT' }
   s.homepage = 'https://onnxruntime.ai/'
   s.source = {
