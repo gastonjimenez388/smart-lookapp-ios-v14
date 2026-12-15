@@ -2075,7 +2075,7 @@ struct TrainingView: View {
         }
         .sheet(item: $extractionRequest) { request in
             MVDImageExtractionSheet(images: preparationImages) { results in
-                extractedImagesByLayer[request.layer] = results.map(\.image)
+                extractedImagesByLayer[request.layer] = results.map { $0.image }
                 hvkLayer = request.layer
                 hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
             }
