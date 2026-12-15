@@ -237,6 +237,7 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var hvkSchemaVersion: Int? = nil
     var hvkTrainingId: String? = nil
     var hvkDocumentId: String? = nil
+    var hvkDocuments: [MVDHVKDocumentRef] = []
     var sharedLocationId: String? = nil
     var locationName: String? = nil
     var hvkLayerStates: [String: String]? = nil

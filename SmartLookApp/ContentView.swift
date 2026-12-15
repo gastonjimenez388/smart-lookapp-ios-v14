@@ -29,6 +29,62 @@ private struct MVDLogo: View {
         return UIImage(contentsOfFile: url.path)
     }
 
+    #if false
+    /* misplaced HVK block removed; TrainingView owns this workflow */
+    private func addHVKDocument() {
+        let url = hvkDocumentURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        let ata = mvdDocumentATA(from: url) ?? ""
+        let pieces = ata.split(separator: "-").map(String.init)
+        hvkDocuments.append(MVDHVKDocumentRef(
+            id: "\(session.aircraft?.customer ?? "AA")-\(session.aircraft?.model ?? "MODEL"):\(hvkDocumentType)-\(hvkDocuments.count + 1)",
+            type: hvkDocumentType,
+            url: url,
+            ata: pieces.first ?? "",
+            subAta: pieces.count >= 3 ? "\(pieces[1])-\(pieces[2])" : ""
+        ))
+        hvkDocumentURL = ""
+    }
+
+    private func saveV14Training() {
+        guard session.role.uppercased() == "TRAINER" else { hvkStatus = "TRAINER LOGIN REQUIRED"; return }
+        guard let location = MVDHVKLocationCatalog.find(hvkLocationId) else { hvkStatus = "SELECT A CONTROLLED LE LOCATION"; return }
+        let images = importedPhotoURLs.compactMap { UIImage(contentsOfFile: $0.path) }
+        guard !images.isEmpty else { hvkStatus = "LOAD AT LEAST ONE IMAGE"; return }
+        hvkStatus = "CREATING \(hvkLayer.rawValue) + SE…"
+        let payload = MVDTrainingPayload(
+            recordId: "TRAINING-\(session.nose)-\(hvkTrainingId)", aircraftNose: session.nose,
+            model: session.aircraft?.model ?? "N/A", manufacturer: session.aircraft?.manufacturer ?? "Boeing",
+            customerCode: session.aircraft?.customer ?? "DEMO", manualType: hvkDocuments.first?.type ?? "AMM",
+            ataChapter: hvkDocuments.first?.ata ?? "N/A", subAta: hvkDocuments.first?.subAta ?? "",
+            partName: partName.isEmpty ? "HVK COMPONENT" : partName,
+            pinpointLink: hvkDocuments.first?.url ?? "", trainingProcedureLink: hvkDocuments.first?.url ?? "",
+            description: description.isEmpty ? extractedText : description, imageFiles: importedPhotoNames,
+            hvkSchemaVersion: 1, hvkTrainingId: hvkTrainingId, sharedLocationId: location.id,
+            locationName: location.name, hvkDocuments: hvkDocuments
+        )
+        Task {
+            do {
+                let enriched = try await MVDHVKTrainingStore.saveLayer(
+                    payload: payload, layer: hvkLayer, location: location,
+                    customer: payload.customerCode, manufacturer: payload.manufacturer,
+                    model: payload.model, aircraftNose: session.nose,
+                    images: images, imageFiles: importedPhotoNames, documents: hvkDocuments
+                )
+                let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("TrainingData/\(payload.customerCode)/\(payload.manufacturer)/\(payload.model)", isDirectory: true)
+                let finalPayload = try MVDHVKTrainingStore.saveSemanticLayer(
+                    payload: enriched, location: location, root: root, documents: hvkDocuments
+                )
+                store.saveTraining(finalPayload)
+                await MainActor.run { saved = true; hvkStatus = "HVK \(hvkLayer.rawValue) + SE SAVED" }
+            } catch {
+                await MainActor.run { hvkStatus = "HVK ERROR: \(error.localizedDescription)" }
+            }
+        }
+    }
+
+    #endif
     var body: some View {
         Group {
             if let logoImage {
@@ -1592,6 +1648,15 @@ struct TrainingView: View {
     @State private var photoStatus = ""
     @State private var extractedText = ""
     @State private var showCamera = false
+    @State private var importedPhotoURLs: [URL] = []
+    @State private var hvkLayer: MVDHVKLayer = .LE
+    @State private var hvkLocationId = ""
+    @State private var hvkDocumentType = "AMM"
+    @State private var hvkDocumentURL = ""
+    @State private var hvkDocuments: [MVDHVKDocumentRef] = []
+    @State private var hvkStatus = ""
+    @State private var hvkTrainingId = "TRN-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
+    @State private var hvkLayerStates: [String: String] = ["LE": "EMPTY", "CE": "PENDING", "PE": "PENDING", "SE": "PENDING"]
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         let limited = Array(items.prefix(10))
@@ -1604,10 +1669,12 @@ struct TrainingView: View {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var savedCount = 0
             var extractedParts: [String] = []
+            var savedURLs: [URL] = []
             for (index, item) in limited.enumerated() {
                 if let data = try? await item.loadTransferable(type: Data.self) {
                     let destination = folder.appendingPathComponent("local-photo-\(index + 1).jpg")
                     try? data.write(to: destination, options: .atomic)
+                    savedURLs.append(destination)
                     let text = await MVDLocalExtraction.text(from: data)
                     if !text.isEmpty { extractedParts.append(text) }
                     savedCount += 1
@@ -1616,8 +1683,61 @@ struct TrainingView: View {
             let finalCount = savedCount
             let finalText = extractedParts.joined(separator: " ")
             await MainActor.run {
+                importedPhotoURLs = savedURLs
                 extractedText = finalText
                 photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)."
+            }
+        }
+    }
+
+    private func addHVKDocument() {
+        let url = hvkDocumentURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        let ata = mvdDocumentATA(from: url) ?? ""
+        let pieces = ata.split(separator: "-").map(String.init)
+        hvkDocuments.append(MVDHVKDocumentRef(
+            id: "\(session.aircraft?.customer ?? "AA")-\(session.aircraft?.model ?? "MODEL"):\(hvkDocumentType)-\(hvkDocuments.count + 1)",
+            type: hvkDocumentType, url: url, ata: pieces.first ?? "",
+            subAta: pieces.count >= 3 ? "\(pieces[1])-\(pieces[2])" : ""
+        ))
+        hvkDocumentURL = ""
+    }
+
+    private func saveV14Training() {
+        guard session.role.uppercased() == "TRAINER" else { hvkStatus = "TRAINER LOGIN REQUIRED"; return }
+        guard let location = MVDHVKLocationCatalog.find(hvkLocationId) else { hvkStatus = "SELECT A CONTROLLED LE LOCATION"; return }
+        let images = importedPhotoURLs.compactMap { UIImage(contentsOfFile: $0.path) }
+        guard !images.isEmpty else { hvkStatus = "LOAD AT LEAST ONE IMAGE"; return }
+        hvkStatus = "CREATING \(hvkLayer.rawValue) + SE…"
+        hvkLayerStates[hvkLayer.rawValue] = "READY"
+        let payload = MVDTrainingPayload(
+            recordId: "TRAINING-\(session.nose)-\(hvkTrainingId)", aircraftNose: session.nose,
+            model: session.aircraft?.model ?? "N/A", manufacturer: session.aircraft?.manufacturer ?? "Boeing",
+            customerCode: session.aircraft?.customer ?? "DEMO", manualType: hvkDocuments.first?.type ?? "AMM",
+            ataChapter: hvkDocuments.first?.ata ?? "N/A", subAta: hvkDocuments.first?.subAta ?? "",
+            partName: partName.isEmpty ? "HVK COMPONENT" : partName,
+            pinpointLink: hvkDocuments.first?.url ?? "", trainingProcedureLink: hvkDocuments.first?.url ?? "",
+            description: description.isEmpty ? extractedText : description, imageFiles: importedPhotoNames,
+            hvkSchemaVersion: 1, hvkTrainingId: hvkTrainingId, sharedLocationId: location.id,
+            locationName: location.name, hvkLayerStates: hvkLayerStates, hvkDocuments: hvkDocuments
+        )
+        Task {
+            do {
+                let enriched = try await MVDHVKTrainingStore.saveLayer(
+                    payload: payload, layer: hvkLayer, location: location,
+                    customer: payload.customerCode, manufacturer: payload.manufacturer,
+                    model: payload.model, aircraftNose: session.nose,
+                    images: images, imageFiles: importedPhotoNames, documents: hvkDocuments
+                )
+                let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("TrainingData/\(payload.customerCode)/\(payload.manufacturer)/\(payload.model)", isDirectory: true)
+                let finalPayload = try MVDHVKTrainingStore.saveSemanticLayer(
+                    payload: enriched, location: location, root: root, documents: hvkDocuments
+                )
+                store.saveTraining(finalPayload)
+                await MainActor.run { saved = true; hvkStatus = "HVK \(hvkLayer.rawValue) + SE SAVED" }
+            } catch {
+                await MainActor.run { hvkStatus = "HVK ERROR: \(error.localizedDescription)" }
             }
         }
     }
@@ -1665,6 +1785,49 @@ struct TrainingView: View {
                             .font(.caption)
                             .foregroundStyle(.blue)
                     }
+                }
+            }
+            if session.role.uppercased() == "TRAINER" {
+                Section("HVK V14 TRAINING") {
+                    Picker("LAYER", selection: $hvkLayer) {
+                        ForEach(MVDHVKLayer.allCases, id: \.self) { layer in
+                            Text(layer.rawValue).tag(layer)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("LE LOCATION", selection: $hvkLocationId) {
+                        Text("SELECT CONTROLLED LOCATION").tag("")
+                        ForEach(MVDHVKLocationCatalog.all) { option in
+                            Text("\(option.name) • \(option.group)").tag(option.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    TextField("PART / COMPONENT NAME", text: $partName)
+                        .textInputAutocapitalization(.characters)
+                        .onChange(of: partName) { partName = $0.uppercased() }
+                    HStack {
+                        Picker("DOC", selection: $hvkDocumentType) {
+                            ForEach(["AMM", "AIPC", "FIM", "WDM", "CMM"], id: \.self) { Text($0).tag($0) }
+                        }
+                        TextField("DOCUMENT LINK (OPTIONAL FOR LE)", text: $hvkDocumentURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("ADD + WAND") {
+                            // Parse ATA/Sub-ATA immediately and add the
+                            // normalized document reference to this component.
+                            addHVKDocument()
+                        }
+                    }
+                    ForEach(hvkDocuments) { document in
+                        Text("\(document.type) • ATA \(document.ata)-\(document.subAta) • \(document.url)")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Button { saveV14Training() } label: {
+                        Label("CREATE \(hvkLayer.rawValue) EMBEDDING + SE", systemImage: "brain.head.profile")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    if !hvkStatus.isEmpty { Text(hvkStatus).font(.caption).foregroundStyle(.green) }
                 }
             }
             Section("SEAT / CMM LOCATOR") {

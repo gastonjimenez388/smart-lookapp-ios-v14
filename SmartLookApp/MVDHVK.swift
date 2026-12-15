@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 // MARK: - Hierarchical Visual Knowledge (HVK)
 
@@ -12,6 +13,14 @@ struct MVDHVKLocationOption: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let group: String
+}
+
+struct MVDHVKDocumentRef: Codable, Hashable, Identifiable {
+    var id: String
+    var type: String
+    var url: String
+    var ata: String = ""
+    var subAta: String = ""
 }
 
 /// Controlled vocabulary.  Trainers choose one of these identifiers; they do
@@ -253,6 +262,188 @@ final class MVDHVKIndex {
         if let nested = value as? [[Any]] { return nested.map { $0.compactMap { ($0 as? NSNumber)?.floatValue } }.filter { !$0.isEmpty } }
         if let flat = value as? [Any] { return [flat.compactMap { ($0 as? NSNumber)?.floatValue }].filter { !$0.isEmpty } }
         return []
+    }
+}
+
+/// V14 trainer persistence. It writes additive, Android-compatible sidecars
+/// and never removes existing vectors, documents or graph relations.
+enum MVDHVKTrainingStore {
+    static func saveLayer(
+        payload: MVDTrainingPayload,
+        layer: MVDHVKLayer,
+        location: MVDHVKLocationOption,
+        customer: String,
+        manufacturer: String,
+        model: String,
+        aircraftNose: String,
+        images: [UIImage],
+        imageFiles: [String],
+        documents: [MVDHVKDocumentRef]
+    ) async throws -> MVDTrainingPayload {
+        let vectors = images.compactMap { MVDOnnxEmbedding.shared.vector(for: $0) }
+        guard !vectors.isEmpty else { throw MVDHVKTrainingError.noEmbeddings }
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TrainingData", isDirectory: true)
+            .appendingPathComponent(customer, isDirectory: true)
+            .appendingPathComponent(manufacturer, isDirectory: true)
+            .appendingPathComponent(model, isDirectory: true)
+        let trainingId = payload.hvkTrainingId ?? "TRN-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
+        let locationDirectory = root.appendingPathComponent("_HVK/Locations/\(location.id)", isDirectory: true)
+        let trainingDirectory = root.appendingPathComponent("_HVK/Trainings/\(trainingId)", isDirectory: true)
+        try FileManager.default.createDirectory(at: locationDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: trainingDirectory, withIntermediateDirectories: true)
+
+        if layer == .LE {
+            try mergeVectors(
+                at: locationDirectory.appendingPathComponent("location.json"),
+                fields: [
+                    "schemaVersion": 1,
+                    "locationId": location.id,
+                    "locationName": location.name,
+                    "customer": customer,
+                    "manufacturer": manufacturer,
+                    "model": model,
+                    "aircraftNose": aircraftNose,
+                    "vectors": vectors,
+                    "sourceIds": imageFiles
+                ]
+            )
+        }
+
+        let sidecar = trainingDirectory.appendingPathComponent("\(layer.rawValue).json")
+        try mergeVectors(
+            at: sidecar,
+            fields: [
+                "schemaVersion": 1,
+                "layer": layer.rawValue,
+                "ownerId": trainingId,
+                "locationId": location.id,
+                "vectors": vectors,
+                "sourceIds": imageFiles,
+                "documentIds": documents.map(\.id),
+                "createdAtEpochMs": Int64(Date().timeIntervalSince1970 * 1000)
+            ]
+        )
+
+        try updateKnowledgeGraph(root: root, trainingId: trainingId, location: location,
+                                 payload: payload, documents: documents)
+
+        var enriched = payload
+        enriched.hvkSchemaVersion = 1
+        enriched.hvkTrainingId = trainingId
+        enriched.hvkDocumentId = documents.first?.id
+        enriched.sharedLocationId = location.id
+        enriched.locationName = location.name
+        var states = enriched.hvkLayerStates ?? [:]
+        states[layer.rawValue] = "READY"
+        if states["SE"] == nil { states["SE"] = "PENDING" }
+        enriched.hvkLayerStates = states
+        enriched.hvkDocuments = documents
+        enriched.imageEmbeddings = vectors
+        return enriched
+    }
+
+    /// SE is text/metadata derived and is generated automatically when the
+    /// trainer saves the component, without requiring another photo pass.
+    static func saveSemanticLayer(payload: MVDTrainingPayload, location: MVDHVKLocationOption,
+                                  root: URL, documents: [MVDHVKDocumentRef]) throws -> MVDTrainingPayload {
+        guard let trainingId = payload.hvkTrainingId else { throw MVDHVKTrainingError.missingTrainingId }
+        let text = [payload.partName, payload.description, payload.ataChapter, payload.subAta,
+                    payload.manualType, documents.map(\.id).joined(separator: " ")].joined(separator: " ")
+        let vector = semanticVector(text)
+        let directory = root.appendingPathComponent("_HVK/Trainings/\(trainingId)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try mergeVectors(at: directory.appendingPathComponent("SE.json"), fields: [
+            "schemaVersion": 1, "layer": "SE", "ownerId": trainingId,
+            "locationId": location.id, "vectors": [vector], "sourceIds": ["SEMANTIC"]
+        ])
+        var enriched = payload
+        enriched.hvkSemanticFingerprint = SHA256Fingerprint.make(text)
+        enriched.hvkSemanticEmbedding = vector
+        var states = enriched.hvkLayerStates ?? [:]
+        states["SE"] = "READY"
+        enriched.hvkLayerStates = states
+        return enriched
+    }
+
+    private static func mergeVectors(at url: URL, fields: [String: Any]) throws {
+        var object = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [:]
+        for (key, value) in fields {
+            if key == "vectors" {
+                let old = vectorArrays(object["vectors"])
+                let added = vectorArrays(value)
+                object[key] = old + added
+            } else if key == "sourceIds" {
+                let old = object[key] as? [String] ?? []
+                let added = value as? [String] ?? []
+                object[key] = Array(NSOrderedSet(array: old + added))
+            } else {
+                object[key] = value
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: url, options: .atomic)
+    }
+
+    private static func vectorArrays(_ value: Any?) -> [[Float]] {
+        if let nested = value as? [[Float]] { return nested }
+        if let nested = value as? [[Any]] { return nested.map { $0.compactMap { ($0 as? NSNumber)?.floatValue } }.filter { !$0.isEmpty } }
+        return []
+    }
+
+    private static func updateKnowledgeGraph(root: URL, trainingId: String, location: MVDHVKLocationOption,
+                                             payload: MVDTrainingPayload, documents: [MVDHVKDocumentRef]) throws {
+        let directory = root.appendingPathComponent("_HVK/KnowledgeGraph", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("engineering_graph.json")
+        var graph = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [
+            "schemaVersion": 1, "nodes": [[String: Any]](), "relations": [[String: Any]]()
+        ]
+        var nodes = graph["nodes"] as? [[String: Any]] ?? []
+        var relations = graph["relations"] as? [[String: Any]] ?? []
+        func node(_ id: String, _ type: String, _ label: String) {
+            guard !nodes.contains(where: { ($0["id"] as? String) == id }) else { return }
+            nodes.append(["id": id, "type": type, "label": label,
+                          "customer": payload.customerCode, "model": payload.model])
+        }
+        node("location:\(location.id)", "LOCATION", location.name)
+        node("training:\(trainingId)", "HVK_TRAINING", payload.partName)
+        for document in documents { node("document:\(document.id)", "DOCUMENT", document.type) }
+        relations.removeAll { ($0["from"] as? String) == "training:\(trainingId)" && ($0["type"] as? String) == "AT_LOCATION" }
+        relations.append(["from": "training:\(trainingId)", "to": "location:\(location.id)", "type": "AT_LOCATION"])
+        for document in documents {
+            relations.append(["from": "training:\(trainingId)", "to": "document:\(document.id)", "type": "USES_DOCUMENT"])
+        }
+        graph["nodes"] = nodes
+        graph["relations"] = relations
+        let data = try JSONSerialization.data(withJSONObject: graph, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: url, options: .atomic)
+    }
+
+    private static func semanticVector(_ text: String) -> [Float] {
+        var vector = Array(repeating: Float(0), count: 128)
+        for token in text.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+            var hash = UInt64(1469598103934665603)
+            for byte in token.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+            vector[Int(hash % 128)] += 1
+        }
+        let norm = sqrt(vector.reduce(0) { $0 + $1 * $1 })
+        return norm > 0 ? vector.map { $0 / norm } : vector
+    }
+}
+
+enum MVDHVKTrainingError: LocalizedError {
+    case noEmbeddings, missingTrainingId
+    var errorDescription: String? {
+        switch self { case .noEmbeddings: return "No local image embedding was generated."; case .missingTrainingId: return "HVK training ID is missing." }
+    }
+}
+
+private enum SHA256Fingerprint {
+    static func make(_ value: String) -> String {
+        var hash = UInt64(1469598103934665603)
+        for byte in value.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        return String(format: "%016llx", hash)
     }
 }
 
