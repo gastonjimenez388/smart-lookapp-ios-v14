@@ -25,8 +25,6 @@ jobs:
           set -euo pipefail
           pod install --repo-update
           unzip -o SmartLookApp/Models/mobile_sam_encoder.onnx.zip -d SmartLookApp/Models
-          echo "ONNX headers discovered:"
-          find Pods -type f \( -name 'onnxruntime.h' -o -name 'onnxruntime_c_api.h' \) -print || true
 
       - name: Build unsigned device app
         run: |
