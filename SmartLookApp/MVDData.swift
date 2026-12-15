@@ -240,9 +240,18 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var hvkDocuments: [MVDHVKDocumentRef] = []
     var sharedLocationId: String? = nil
     var locationName: String? = nil
+    var hvkContextLocationId: String? = nil
+    var hvkContextLocationName: String? = nil
+    var hvkKnowledgeGraph: MVDHVKEngineeringGraph? = nil
     var hvkLayerStates: [String: String]? = nil
     var hvkSemanticFingerprint: String? = nil
     var hvkSemanticEmbedding: [Float]? = nil
+    var hvkEmbeddings: [MVDHVKEmbeddingRecord]? = nil
+    var hvkWarnings: [MVDHVKWarning]? = nil
+    var imageTags: [[String: String]]? = nil
+    var imagePairs: [[String: String]]? = nil
+    var positiveEmbeddings: [[Float]]? = nil
+    var labeledName: String? = nil
 
     /// First real web document link, matching Android's extractDocumentUrl().
     var documentURL: URL? {

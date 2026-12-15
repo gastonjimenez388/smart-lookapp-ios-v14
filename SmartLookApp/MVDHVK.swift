@@ -15,12 +15,113 @@ struct MVDHVKLocationOption: Identifiable, Hashable, Codable {
     let group: String
 }
 
+struct MVDHVKContextOption: Identifiable, Hashable, Codable {
+    let id: String
+    let name: String
+}
+
+enum MVDHVKContextCatalog {
+    static let all: [MVDHVKContextOption] = [
+        "LH WING TIP", "RH WING TIP",
+        "AILERON 1", "AILERON 2", "AILERON 3", "AILERON 4", "AILERON 5", "AILERON 6",
+        "SPOILER 1", "SPOILER 2", "SPOILER 3", "SPOILER 4", "SPOILER 5", "SPOILER 6", "SPOILER 7",
+        "SPOILER 8", "SPOILER 9", "SPOILER 10", "SPOILER 11", "SPOILER 12", "SPOILER 13", "SPOILER 14",
+        "SLAT 1", "SLAT 2", "SLAT 3", "SLAT 4", "SLAT 5", "SLAT 6", "SLAT 7", "SLAT 8",
+        "UPPER RUDDER", "LOWER RUDDER", "PITOT 1", "PITOT 2", "PITOT 3",
+        "STATIC PORT RH FUSELAGE", "STATIC PORT LH FUSELAGE", "STATIC PORT RH ENG", "STATIC PORT LH ENG",
+        "WATER SERVICE STATION", "WASTE SERVICE STATION", "E/E BAY DOOR FWD", "E/E BAY DOOR AFT",
+        "LEFT FORWARD WINDSHIELD", "RH FWD WINDSHIELD", "LEFT OUTBOARD FORWARD WINDOW", "RH OUTBOARD FORWARD WINDOW",
+        "LEFT SLIDING WINDOW", "RH SLIDING WINDOW"
+    ].map { MVDHVKContextOption(id: $0.replacingOccurrences(of: " ", with: "-"), name: $0) }
+}
+
 struct MVDHVKDocumentRef: Codable, Hashable, Identifiable {
     var id: String
     var type: String
     var url: String
     var ata: String = ""
     var subAta: String = ""
+    var magicWandTarget: String? = nil
+    var isMagicWandEnabled: Bool? = nil
+    var semanticEmbedding: [Float]? = nil
+
+    enum CodingKeys: String, CodingKey { case id, type, url, label, ata, subAta, subATA, magicWandTarget, isMagicWandEnabled, semanticEmbedding }
+
+    init(id: String, type: String, url: String, ata: String = "", subAta: String = "",
+         magicWandTarget: String? = nil, isMagicWandEnabled: Bool? = nil,
+         semanticEmbedding: [Float]? = nil) {
+        self.id = id; self.type = type; self.url = url; self.ata = ata; self.subAta = subAta
+        self.magicWandTarget = magicWandTarget; self.isMagicWandEnabled = isMagicWandEnabled
+        self.semanticEmbedding = semanticEmbedding
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        type = try values.decodeIfPresent(String.self, forKey: .type) ?? ""
+        if let decodedURL = try values.decodeIfPresent(String.self, forKey: .url) {
+            url = decodedURL
+        } else {
+            url = try values.decodeIfPresent(String.self, forKey: .label) ?? ""
+        }
+        ata = try values.decodeIfPresent(String.self, forKey: .ata) ?? ""
+        if let decodedSubAta = try values.decodeIfPresent(String.self, forKey: .subAta) {
+            subAta = decodedSubAta
+        } else {
+            subAta = try values.decodeIfPresent(String.self, forKey: .subATA) ?? ""
+        }
+        magicWandTarget = try values.decodeIfPresent(String.self, forKey: .magicWandTarget)
+        isMagicWandEnabled = try values.decodeIfPresent(Bool.self, forKey: .isMagicWandEnabled)
+        semanticEmbedding = try values.decodeIfPresent([Float].self, forKey: .semanticEmbedding)
+    }
+}
+
+enum MVDHVKSourceRole: String, Codable {
+    case context = "CONTEXT"
+    case leReference = "LE_REFERENCE"
+    case peTarget = "PE_TARGET"
+}
+
+struct MVDHVKEmbeddingRecord: Codable, Hashable {
+    var level: MVDHVKLayer
+    var vector: [Float] = []
+    var modelId: String = ""
+    var sourceId: String = ""
+    var sourceRole: MVDHVKSourceRole? = nil
+    var contextSourceId: String = ""
+    var state: String? = "READY"
+    var createdAtEpochMs: Int64 = 0
+}
+
+struct MVDHVKWarning: Codable, Hashable {
+    var code: String
+    var enabled: Bool = false
+    var reference: String = ""
+}
+
+struct MVDHVKGraphNode: Codable, Hashable {
+    var id: String
+    var type: String
+    var label: String
+    var ata: String? = nil
+    var subAta: String? = nil
+    var locationId: String? = nil
+    var aircraftNose: String? = nil
+}
+
+struct MVDHVKGraphRelation: Codable, Hashable {
+    var id: String
+    var fromNodeId: String
+    var toNodeId: String
+    var relationType: String
+    var confidence: Double = 1
+    var isBidirectional: Bool = true
+}
+
+struct MVDHVKEngineeringGraph: Codable, Hashable {
+    var nodes: [MVDHVKGraphNode] = []
+    var relations: [MVDHVKGraphRelation] = []
+    var schemaVersion: Int = 1
 }
 
 /// Controlled vocabulary.  Trainers choose one of these identifiers; they do
@@ -67,6 +168,9 @@ struct MVDHVKLayerSnapshot: Codable, Hashable {
     var partName: String = ""
     var vectors: [[Float]] = []
     var sourceIds: [String] = []
+    var sourceRole: MVDHVKSourceRole? = nil
+    var contextSourceId: String = ""
+    var state: String = "READY"
 }
 
 struct MVDHVKLocationRecord: Codable, Hashable {
@@ -78,6 +182,7 @@ struct MVDHVKLocationRecord: Codable, Hashable {
     var model: String = ""
     var vectors: [[Float]] = []
     var sourceIds: [String] = []
+    var embeddings: [MVDHVKEmbeddingRecord]? = nil
 }
 
 /// A relation is the unit consumed by the hierarchical search: one training,
@@ -151,6 +256,23 @@ struct MVDHVKContextOverlay: Hashable {
     }
 }
 
+/// Context Intelligence Layer: converts the hierarchical evidence into one
+/// auditable navigation path. It never invents a missing layer and never
+/// replaces the canonical LocationID with free text.
+enum MVDHVKContextIntelligenceLayer {
+    static func overlay(model: String, match: MVDHVKMatch) -> MVDHVKContextOverlay {
+        MVDHVKContextOverlay(
+            aircraftModel: model,
+            location: match.locationName,
+            context: match.contextLocationName,
+            component: match.partName,
+            document: match.documentIds.first ?? "",
+            layers: match.layerScores,
+            fusedScore: match.fusedScore
+        )
+    }
+}
+
 /// Local multimodal query contract. The image vectors are produced by the
 /// bundled ONNX encoder; the semantic vector is generated locally from the
 /// search text. No external model, API or Ollama process is involved.
@@ -206,6 +328,37 @@ struct MVDAdaptiveLearningState: Codable {
     var step: Int = 0
 }
 
+struct MVDHVKNeuralSample: Codable, Hashable {
+    var trainingId: String
+    var customerCode: String
+    var manufacturer: String
+    var aircraftModel: String
+    var locationId: String
+    var documentId: String
+    var featureVector: [Float]
+    var label: Float
+    var createdAtEpochMs: Int64
+}
+
+/// iOS-compatible customer-scoped manifest. It is intentionally explicit
+/// about its input contract so the server never mistakes this four-feature
+/// reranker for Android's 3840-input classifier.
+struct MVDHVKNeuralManifest: Codable {
+    var schemaVersion: Int = 3
+    var manifestType: String = "MODEL_CONFIG_CUSTOMER_RERANKER"
+    var sharingScope: String = "CUSTOMER"
+    var customerCode: String
+    var manufacturer: String
+    var aircraftModel: String
+    var inputSize: Int = 4
+    var hiddenSize: Int = 0
+    var labels: [String] = MVDHVKLayer.allCases.map(\.rawValue)
+    var samples: [MVDHVKNeuralSample] = []
+    var rehearsalCapacity: Int = 256
+    var lastStep: Int = 0
+    var updatedAtEpochMs: Int64 = 0
+}
+
 struct MVDRehearsalSample: Codable {
     var timestamp: Int64
     var scope: String
@@ -257,6 +410,8 @@ final class MVDAdaptiveLearningEngine {
         appendHistory(MVDRehearsalSample(timestamp: Int64(Date().timeIntervalSince1970 * 1000),
                                          scope: scope, trainingId: trainingId,
                                          features: features, label: label, loss: loss), scope: scope)
+        updateManifest(scope: scope, trainingId: trainingId, match: match,
+                       features: features, label: label, step: state.step)
     }
 
     /// Restores the last pre-update state for this isolated scope. The
@@ -311,6 +466,32 @@ final class MVDAdaptiveLearningEngine {
     }
 
     private func rollbackURL(scope: String) -> URL { baseURL(scope: scope).appendingPathComponent("rollback_state.json") }
+
+    private func updateManifest(scope: String, trainingId: String, match: MVDHVKMatch,
+                                features: [Float], label: Float, step: Int) {
+        let parts = scope.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        var manifest = (try? Data(contentsOf: manifestURL(scope: scope))).flatMap { try? JSONDecoder().decode(MVDHVKNeuralManifest.self, from: $0) }
+            ?? MVDHVKNeuralManifest(customerCode: parts.first ?? "", manufacturer: parts.dropFirst().first ?? "", aircraftModel: parts.dropFirst(2).first ?? "")
+        manifest.samples.append(MVDHVKNeuralSample(trainingId: trainingId,
+                                                    customerCode: manifest.customerCode,
+                                                    manufacturer: manifest.manufacturer,
+                                                    aircraftModel: manifest.aircraftModel,
+                                                    locationId: match.locationId,
+                                                    documentId: match.documentIds.first ?? "",
+                                                    featureVector: features,
+                                                    label: label,
+                                                    createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        if manifest.samples.count > manifest.rehearsalCapacity {
+            manifest.samples.removeFirst(manifest.samples.count - manifest.rehearsalCapacity)
+        }
+        manifest.lastStep = step
+        manifest.updatedAtEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let url = manifestURL(scope: scope)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(manifest) { try? data.write(to: url, options: .atomic) }
+    }
+
+    private func manifestURL(scope: String) -> URL { baseURL(scope: scope).appendingPathComponent("model_manifest.json") }
 
     private func readBuffer(_ scope: String) -> [MVDRehearsalSample] {
         guard let data = try? Data(contentsOf: bufferURL(scope: scope)),
@@ -492,8 +673,12 @@ final class MVDHVKIndex {
                   let locationId = payload.sharedLocationId?.nilIfEmpty else { continue }
             var relation = trainings[trainingId] ?? MVDHVKTrainingRelation(trainingId: trainingId, locationId: locationId)
             if relation.locationId.isEmpty { relation.locationId = locationId }
-            let documentId = payload.hvkDocumentId ?? "(payload.ucid):(payload.manualType)"
-            if !documentId.isEmpty { relation.documentIds.insert(documentId) }
+            let documentIds = payload.hvkDocuments.map(\.id)
+            if documentIds.isEmpty {
+                if let documentId = payload.hvkDocumentId?.nilIfEmpty { relation.documentIds.insert(documentId) }
+            } else {
+                relation.documentIds.formUnion(documentIds)
+            }
             trainings[trainingId] = relation
         }
     }
@@ -529,14 +714,16 @@ final class MVDHVKIndex {
         if name == "location.json" {
             let id = string(object, "locationId") ?? string(object, "id") ?? ""
             guard !id.isEmpty else { return }
+            let locationEmbeddings = embeddingRecords(object["embeddings"], level: .LE)
             locations[id] = MVDHVKLocationRecord(
                 locationId: id,
                 locationName: string(object, "locationName") ?? string(object, "name") ?? id,
                 customer: string(object, "customer") ?? "",
                 manufacturer: string(object, "manufacturer") ?? "",
                 model: string(object, "model") ?? "",
-                vectors: vectors(object["vectors"] ?? object["embeddings"]),
-                sourceIds: strings(object["sourceIds"])
+                vectors: uniqueVectors(vectors(object["vectors"]) + locationEmbeddings.map(\.vector)),
+                sourceIds: strings(object["sourceIds"]) + locationEmbeddings.map(\.sourceId),
+                embeddings: locationEmbeddings.isEmpty ? nil : locationEmbeddings
             )
             return
         }
@@ -553,8 +740,11 @@ final class MVDHVKIndex {
             contextLocationId: string(object, "contextLocationId") ?? "",
             contextLocationName: string(object, "contextLocationName") ?? "",
             partName: string(object, "partName") ?? "",
-            vectors: vectors(object["vectors"] ?? object["embeddings"]),
-            sourceIds: strings(object["sourceIds"])
+            vectors: uniqueVectors(vectors(object["vectors"]) + embeddingRecords(object["embeddings"], level: layer).map(\.vector)),
+            sourceIds: strings(object["sourceIds"]),
+            sourceRole: MVDHVKSourceRole(rawValue: (string(object, "sourceRole") ?? "").uppercased()),
+            contextSourceId: string(object, "contextSourceId") ?? "",
+            state: string(object, "state") ?? "READY"
         ))
         trainings[owner] = relation
     }
@@ -586,10 +776,36 @@ final class MVDHVKIndex {
 
     private func strings(_ value: Any?) -> [String] { (value as? [String]) ?? [] }
 
+    private func embeddingRecords(_ value: Any?, level: MVDHVKLayer) -> [MVDHVKEmbeddingRecord] {
+        guard let items = value as? [[String: Any]] else { return [] }
+        return items.compactMap { item in
+            let vector = vectors(item["vector"]).first ?? []
+            guard !vector.isEmpty else { return nil }
+            return MVDHVKEmbeddingRecord(
+                level: MVDHVKLayer(rawValue: (string(item, "level") ?? level.rawValue).uppercased()) ?? level,
+                vector: vector,
+                modelId: string(item, "modelId") ?? "",
+                sourceId: string(item, "sourceId") ?? "",
+                sourceRole: MVDHVKSourceRole(rawValue: (string(item, "sourceRole") ?? "").uppercased()),
+                contextSourceId: string(item, "contextSourceId") ?? "",
+                state: string(item, "state") ?? "READY",
+                createdAtEpochMs: (item["createdAtEpochMs"] as? NSNumber)?.int64Value ?? 0
+            )
+        }
+    }
+
     private func vectors(_ value: Any?) -> [[Float]] {
         if let nested = value as? [[Any]] { return nested.map { $0.compactMap { ($0 as? NSNumber)?.floatValue } }.filter { !$0.isEmpty } }
         if let flat = value as? [Any] { return [flat.compactMap { ($0 as? NSNumber)?.floatValue }].filter { !$0.isEmpty } }
         return []
+    }
+
+    private func uniqueVectors(_ values: [[Float]]) -> [[Float]] {
+        var seen = Set<String>()
+        return values.filter { vector in
+            let key = vector.map { String($0) }.joined(separator: ",")
+            return !key.isEmpty && seen.insert(key).inserted
+        }
     }
 }
 
@@ -633,7 +849,10 @@ enum MVDHVKTrainingStore {
                     "model": model,
                     "aircraftNose": aircraftNose,
                     "vectors": vectors,
-                    "sourceIds": imageFiles
+                    "sourceIds": imageFiles,
+                    "embeddings": embeddingDictionaries(vectors, level: .LE,
+                                                         sourceIds: imageFiles,
+                                                         sourceRole: .leReference)
                 ]
             )
         }
@@ -647,8 +866,16 @@ enum MVDHVKTrainingStore {
                 "ownerId": trainingId,
                 "locationId": location.id,
                 "partName": payload.partName,
+                "contextLocationId": payload.hvkContextLocationId ?? "",
+                "contextLocationName": payload.hvkContextLocationName ?? "",
+                "sourceRole": layer == .LE ? MVDHVKSourceRole.leReference.rawValue : (layer == .PE ? MVDHVKSourceRole.peTarget.rawValue : MVDHVKSourceRole.context.rawValue),
+                "contextSourceId": layer == .PE ? (payload.hvkContextLocationId ?? "") : "",
+                "state": "READY",
                 "vectors": vectors,
                 "sourceIds": imageFiles,
+                "embeddings": embeddingDictionaries(vectors, level: layer,
+                                                     sourceIds: imageFiles,
+                                                     sourceRole: layer == .LE ? .leReference : (layer == .PE ? .peTarget : .context)),
                 "documentIds": documents.map(\.id),
                 "createdAtEpochMs": Int64(Date().timeIntervalSince1970 * 1000)
             ]
@@ -663,12 +890,25 @@ enum MVDHVKTrainingStore {
         enriched.hvkDocumentId = documents.first?.id
         enriched.sharedLocationId = location.id
         enriched.locationName = location.name
+        if layer == .CE && enriched.hvkContextLocationId == nil {
+            enriched.hvkContextLocationId = location.id
+            enriched.hvkContextLocationName = payload.hvkContextLocationName?.nilIfEmpty ?? location.name
+        }
         var states = enriched.hvkLayerStates ?? [:]
         states[layer.rawValue] = "READY"
         if states["SE"] == nil { states["SE"] = "PENDING" }
         enriched.hvkLayerStates = states
         enriched.hvkDocuments = documents
+        var records = enriched.hvkEmbeddings ?? []
+        records.append(contentsOf: vectors.map { MVDHVKEmbeddingRecord(
+            level: layer, vector: $0, modelId: "mobilenetv2_embedding",
+            sourceId: imageFiles.first ?? "", sourceRole: layer == .LE ? .leReference : (layer == .PE ? .peTarget : .context),
+            contextSourceId: layer == .PE ? (payload.hvkContextLocationId ?? "") : "",
+            state: "READY", createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)
+        ) })
+        enriched.hvkEmbeddings = records
         enriched.imageEmbeddings = vectors
+        enriched.hvkKnowledgeGraph = loadKnowledgeGraph(root: root)
         return enriched
     }
 
@@ -684,14 +924,27 @@ enum MVDHVKTrainingStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try mergeVectors(at: directory.appendingPathComponent("SE.json"), fields: [
             "schemaVersion": 1, "layer": "SE", "ownerId": trainingId,
-            "locationId": location.id, "vectors": [vector], "sourceIds": ["SEMANTIC"]
+            "locationId": location.id, "vectors": [vector], "sourceIds": ["SEMANTIC"],
+            "sourceRole": MVDHVKSourceRole.context.rawValue, "state": "READY",
+            "embeddings": embeddingDictionaries([vector], level: .SE,
+                                                 sourceIds: ["SEMANTIC"],
+                                                 sourceRole: .context),
+            "documentIds": documents.map(\.id)
         ])
         var enriched = payload
         enriched.hvkSemanticFingerprint = SHA256Fingerprint.make(text)
         enriched.hvkSemanticEmbedding = vector
+        var records = enriched.hvkEmbeddings ?? []
+        records.append(MVDHVKEmbeddingRecord(level: .SE, vector: vector,
+                                              modelId: "local-semantic-hash",
+                                              sourceId: "SEMANTIC", sourceRole: .context,
+                                              contextSourceId: location.id, state: "READY",
+                                              createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)))
+        enriched.hvkEmbeddings = records
         var states = enriched.hvkLayerStates ?? [:]
         states["SE"] = "READY"
         enriched.hvkLayerStates = states
+        enriched.hvkKnowledgeGraph = loadKnowledgeGraph(root: root)
         return enriched
     }
 
@@ -706,6 +959,11 @@ enum MVDHVKTrainingStore {
                 let old = object[key] as? [String] ?? []
                 let added = value as? [String] ?? []
                 object[key] = Array(NSOrderedSet(array: old + added))
+            } else if key == "embeddings" {
+                let old = object[key] as? [[String: Any]] ?? []
+                let added = value as? [[String: Any]] ?? []
+                let signatures = Set(old.compactMap { embeddingSignature($0) })
+                object[key] = old + added.filter { !signatures.contains(embeddingSignature($0) ?? "") }
             } else {
                 object[key] = value
             }
@@ -718,6 +976,29 @@ enum MVDHVKTrainingStore {
         if let nested = value as? [[Float]] { return nested }
         if let nested = value as? [[Any]] { return nested.map { $0.compactMap { ($0 as? NSNumber)?.floatValue } }.filter { !$0.isEmpty } }
         return []
+    }
+
+    private static func embeddingDictionaries(_ vectors: [[Float]], level: MVDHVKLayer,
+                                              sourceIds: [String], sourceRole: MVDHVKSourceRole) -> [[String: Any]] {
+        vectors.enumerated().map { index, vector in
+            ["level": level.rawValue, "vector": vector,
+             "modelId": "mobilenetv2_embedding",
+             "sourceId": sourceIds.indices.contains(index) ? sourceIds[index] : "",
+             "sourceRole": sourceRole.rawValue, "state": "READY",
+             "createdAtEpochMs": Int64(Date().timeIntervalSince1970 * 1000)]
+        }
+    }
+
+    private static func embeddingSignature(_ object: [String: Any]) -> String? {
+        guard let level = object["level"] as? String,
+              let sourceId = object["sourceId"] as? String else { return nil }
+        return "\(level)|\(sourceId)|\(object["vector"] as? [NSNumber] ?? [])"
+    }
+
+    private static func loadKnowledgeGraph(root: URL) -> MVDHVKEngineeringGraph? {
+        let url = root.appendingPathComponent("_HVK/KnowledgeGraph/engineering_graph.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(MVDHVKEngineeringGraph.self, from: data)
     }
 
     private static func updateKnowledgeGraph(root: URL, trainingId: String, location: MVDHVKLocationOption,
@@ -739,9 +1020,9 @@ enum MVDHVKTrainingStore {
         node("training:\(trainingId)", "HVK_TRAINING", payload.partName)
         for document in documents { node("document:\(document.id)", "DOCUMENT", document.type) }
         relations.removeAll { ($0["from"] as? String) == "training:\(trainingId)" && ($0["type"] as? String) == "AT_LOCATION" }
-        relations.append(["from": "training:\(trainingId)", "to": "location:\(location.id)", "type": "AT_LOCATION"])
+        relations.append(["id": "training:\(trainingId):location:\(location.id)", "from": "training:\(trainingId)", "to": "location:\(location.id)", "type": "AT_LOCATION", "confidence": 1.0, "isBidirectional": true])
         for document in documents {
-            relations.append(["from": "training:\(trainingId)", "to": "document:\(document.id)", "type": "USES_DOCUMENT"])
+            relations.append(["id": "training:\(trainingId):document:\(document.id)", "from": "training:\(trainingId)", "to": "document:\(document.id)", "type": "USES_DOCUMENT", "confidence": 1.0, "isBidirectional": true])
         }
         graph["nodes"] = nodes
         graph["relations"] = relations

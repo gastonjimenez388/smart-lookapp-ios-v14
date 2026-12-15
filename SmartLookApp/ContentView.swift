@@ -1218,6 +1218,10 @@ private struct MVDHVKContextOverlayView: View {
     let model: String
     let match: MVDHVKMatch
 
+    private var context: MVDHVKContextOverlay {
+        MVDHVKContextIntelligenceLayer.overlay(model: model, match: match)
+    }
+
     private func score(_ layer: MVDHVKLayer) -> String {
         guard let value = match.layerScores[layer] else { return "—" }
         return String(format: "%.0f%%", max(0, min(1, value)) * 100)
@@ -1228,7 +1232,7 @@ private struct MVDHVKContextOverlayView: View {
             Label("DYNAMIC CONTEXT OVERLAY", systemImage: "scope")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.cyan)
-            Text([model, match.locationName, match.contextLocationName, match.partName]
+            Text([context.aircraftModel, context.location, context.context, context.component]
                 .filter { !$0.isEmpty }
                 .joined(separator: "  ›  "))
                 .font(.subheadline.weight(.semibold))
@@ -1701,6 +1705,7 @@ struct TrainingView: View {
     @State private var importedPhotoURLs: [URL] = []
     @State private var hvkLayer: MVDHVKLayer = .LE
     @State private var hvkLocationId = ""
+    @State private var hvkContextName = ""
     @State private var hvkDocumentType = "AMM"
     @State private var hvkDocumentURL = ""
     @State private var hvkDocuments: [MVDHVKDocumentRef] = []
@@ -1760,6 +1765,7 @@ struct TrainingView: View {
         guard !images.isEmpty else { hvkStatus = "LOAD AT LEAST ONE IMAGE"; return }
         hvkStatus = "CREATING \(hvkLayer.rawValue) + SE…"
         hvkLayerStates[hvkLayer.rawValue] = "READY"
+        let contextOption = MVDHVKContextCatalog.all.first { $0.name == hvkContextName }
         let payload = MVDTrainingPayload(
             recordId: "TRAINING-\(session.nose)-\(hvkTrainingId)", aircraftNose: session.nose,
             model: session.aircraft?.model ?? "N/A", manufacturer: session.aircraft?.manufacturer ?? "Boeing",
@@ -1769,7 +1775,10 @@ struct TrainingView: View {
             pinpointLink: hvkDocuments.first?.url ?? "", trainingProcedureLink: hvkDocuments.first?.url ?? "",
             description: description.isEmpty ? extractedText : description, imageFiles: importedPhotoNames,
             hvkSchemaVersion: 1, hvkTrainingId: hvkTrainingId, sharedLocationId: location.id,
-            locationName: location.name, hvkLayerStates: hvkLayerStates, hvkDocuments: hvkDocuments
+            locationName: location.name,
+            hvkContextLocationId: hvkLayer == .CE ? contextOption?.id : nil,
+            hvkContextLocationName: hvkLayer == .CE ? contextOption?.name : nil,
+            hvkLayerStates: hvkLayerStates, hvkDocuments: hvkDocuments
         )
         Task {
             do {
@@ -1852,6 +1861,15 @@ struct TrainingView: View {
                         }
                     }
                     .pickerStyle(.menu)
+                    if hvkLayer == .CE {
+                        Picker("CE CONTEXT", selection: $hvkContextName) {
+                            Text("SELECT CONTROLLED CONTEXT").tag("")
+                            ForEach(MVDHVKContextCatalog.all) { option in
+                                Text(option.name).tag(option.name)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
                     TextField("PART / COMPONENT NAME", text: $partName)
                         .textInputAutocapitalization(.characters)
                         .onChange(of: partName) { partName = $0.uppercased() }

@@ -1096,6 +1096,15 @@ final class MVDLocalStore: ObservableObject {
             stored.hvkLayerStates = states
             stored.hvkDocuments = Array(Set(previous.hvkDocuments + payload.hvkDocuments))
             stored.imageEmbeddings = previous.imageEmbeddings + payload.imageEmbeddings
+            stored.hvkEmbeddings = (previous.hvkEmbeddings ?? []) + (payload.hvkEmbeddings ?? [])
+            stored.hvkWarnings = payload.hvkWarnings ?? previous.hvkWarnings
+            stored.imageTags = payload.imageTags ?? previous.imageTags
+            stored.imagePairs = payload.imagePairs ?? previous.imagePairs
+            stored.positiveEmbeddings = (previous.positiveEmbeddings ?? []) + (payload.positiveEmbeddings ?? [])
+            stored.hvkContextLocationId = payload.hvkContextLocationId ?? previous.hvkContextLocationId
+            stored.hvkContextLocationName = payload.hvkContextLocationName ?? previous.hvkContextLocationName
+            stored.hvkKnowledgeGraph = payload.hvkKnowledgeGraph ?? previous.hvkKnowledgeGraph
+            stored.labeledName = payload.labeledName ?? previous.labeledName
             stored.hvkSemanticFingerprint = payload.hvkSemanticFingerprint ?? previous.hvkSemanticFingerprint
             stored.hvkSemanticEmbedding = payload.hvkSemanticEmbedding ?? previous.hvkSemanticEmbedding
         }
@@ -1204,6 +1213,23 @@ private struct MVDAndroidTrainingRecord: Decodable {
     let task: String?
     let fimTask: String?
     let boeingDocLink: String?
+    let hvkSchemaVersion: Int?
+    let hvkTrainingId: String?
+    let hvkDocumentId: String?
+    let hvkDocuments: [MVDHVKDocumentRef]?
+    let sharedLocationId: String?
+    let locationName: String?
+    let hvkContextLocationId: String?
+    let hvkContextLocationName: String?
+    let hvkKnowledgeGraph: MVDHVKEngineeringGraph?
+    let hvkLayerStates: [String: String]?
+    let hvkSemanticFingerprint: String?
+    let hvkSemanticEmbedding: [Float]?
+    let hvkEmbeddings: [MVDHVKEmbeddingRecord]?
+    let hvkWarnings: [MVDHVKWarning]?
+    let imageTags: [[String: String]]?
+    let imagePairs: [[String: String]]?
+    let positiveEmbeddings: [[Float]]?
 
     func asPayload(manualType: String, route: MVDTrainingRoute? = nil) -> MVDTrainingPayload {
         var result = MVDTrainingPayload()
@@ -1241,6 +1267,23 @@ private struct MVDAndroidTrainingRecord: Decodable {
         if result.faultCode.isEmpty, let reference, reference.range(of: #"\d{2}\s+\d{3}\s+\d{2}"#, options: .regularExpression) != nil { result.faultCode = reference }
         result.imageFiles = imageFiles ?? []
         result.imageEmbeddings = imageEmbeddings ?? []
+        result.hvkSchemaVersion = hvkSchemaVersion
+        result.hvkTrainingId = hvkTrainingId
+        result.hvkDocumentId = hvkDocumentId
+        result.hvkDocuments = hvkDocuments ?? []
+        result.sharedLocationId = sharedLocationId
+        result.locationName = locationName
+        result.hvkContextLocationId = hvkContextLocationId
+        result.hvkContextLocationName = hvkContextLocationName
+        result.hvkKnowledgeGraph = hvkKnowledgeGraph
+        result.hvkLayerStates = hvkLayerStates
+        result.hvkSemanticFingerprint = hvkSemanticFingerprint
+        result.hvkSemanticEmbedding = hvkSemanticEmbedding
+        result.hvkEmbeddings = hvkEmbeddings
+        result.hvkWarnings = hvkWarnings
+        result.imageTags = imageTags
+        result.imagePairs = imagePairs
+        result.positiveEmbeddings = positiveEmbeddings
         return result
     }
 }
