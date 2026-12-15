@@ -1707,7 +1707,6 @@ struct TrainingView: View {
     @State private var photoStatus = ""
     @State private var extractedText = ""
     @State private var showCamera = false
-    @State private var importedPhotoURLs: [URL] = []
     @State private var hvkLayer: MVDHVKLayer = .LE
     @State private var hvkLocationId = ""
     @State private var hvkContextName = ""
@@ -1722,7 +1721,7 @@ struct TrainingView: View {
     @State private var preparationImages: [UIImage] = []
     /// One independent extraction collection per layer. Changing LE/CE/PE
     /// never clears another layer's extraction.
-    @State private var extractedImagesByLayer: [MVDHVKLayer: [UIImage]] = [:]
+    @State private var extractedImagesByLayer: [MVDHVKLayer: [MVDExtractedTrainingImage]] = [:]
     @State private var extractionRequest: MVDLayerExtractionRequest?
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
@@ -1730,19 +1729,11 @@ struct TrainingView: View {
         importedPhotoNames = limited.indices.map { "local-photo-\($0 + 1)" }
         photoStatus = "Preparing local photo storage…"
         Task {
-            let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("TrainingData", isDirectory: true)
-                .appendingPathComponent(session.nose, isDirectory: true)
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var savedCount = 0
             var extractedParts: [String] = []
-            var savedURLs: [URL] = []
             var savedImages: [UIImage] = []
             for (index, item) in limited.enumerated() {
                 if let data = try? await item.loadTransferable(type: Data.self) {
-                    let destination = folder.appendingPathComponent("local-photo-\(index + 1).jpg")
-                    try? data.write(to: destination, options: .atomic)
-                    savedURLs.append(destination)
                     if let image = UIImage(data: data) { savedImages.append(image) }
                     let text = await MVDLocalExtraction.text(from: data)
                     if !text.isEmpty { extractedParts.append(text) }
@@ -1752,7 +1743,6 @@ struct TrainingView: View {
             let finalCount = savedCount
             let finalText = extractedParts.joined(separator: " ")
             await MainActor.run {
-                importedPhotoURLs = savedURLs
                 preparationImages = savedImages
                 extractedText = finalText
                 photoStatus = "\(finalCount) photo(s) staged locally for \(session.nose)."
@@ -1777,11 +1767,9 @@ struct TrainingView: View {
     private func saveV14Training() {
         guard session.role.uppercased() == "TRAINER" else { hvkStatus = "TRAINER LOGIN REQUIRED"; return }
         guard let location = MVDHVKLocationCatalog.find(hvkLocationId) else { hvkStatus = "SELECT A CONTROLLED LE LOCATION"; return }
-        let contextImages = preparationImages.isEmpty
-            ? importedPhotoURLs.compactMap { UIImage(contentsOfFile: $0.path) }
-            : preparationImages
+        let contextImages = preparationImages
         guard !contextImages.isEmpty else { hvkStatus = "LOAD AT LEAST ONE IMAGE IN THE REEL"; return }
-        let extracted = extractedImagesByLayer[hvkLayer] ?? []
+        let extracted = (extractedImagesByLayer[hvkLayer] ?? []).map { $0.image }
         guard !extracted.isEmpty else {
             hvkStatus = "EXTRACT THE \(hvkLayer.rawValue) REFERENCE FROM THE REEL FIRST"
             return
@@ -1842,19 +1830,9 @@ struct TrainingView: View {
     }
 
     private func saveCapturedImage(_ image: UIImage) {
-        guard let data = image.jpegData(compressionQuality: 0.9) else { return }
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("TrainingData", isDirectory: true)
-            .appendingPathComponent(session.nose, isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let index = importedPhotoNames.count + 1
-        let destination = folder.appendingPathComponent("camera-photo-\(index).jpg")
-        try? data.write(to: destination, options: .atomic)
         importedPhotoNames.append("camera-photo-\(index)")
-        if let captured = UIImage(contentsOfFile: destination.path) {
-            preparationImages.append(captured)
-        }
-        importedPhotoURLs.append(destination)
+        preparationImages.append(image)
         photoStatus = "Camera photo staged locally for \(session.nose)."
     }
 
@@ -1867,7 +1845,21 @@ struct TrainingView: View {
     }
 
     private func layerPreview(_ layer: MVDHVKLayer) -> UIImage? {
-        extractedImagesByLayer[layer]?.last
+        extractedImagesByLayer[layer]?.last?.image
+    }
+
+    private func removePreparationImage(at index: Int) {
+        guard preparationImages.indices.contains(index) else { return }
+        preparationImages.remove(at: index)
+        if importedPhotoNames.indices.contains(index) { importedPhotoNames.remove(at: index) }
+        for layer in [MVDHVKLayer.LE, .CE, .PE] {
+            let retained = (extractedImagesByLayer[layer] ?? []).compactMap { item -> MVDExtractedTrainingImage? in
+                guard item.sourceIndex != index else { return nil }
+                return MVDExtractedTrainingImage(sourceIndex: item.sourceIndex > index ? item.sourceIndex - 1 : item.sourceIndex, image: item.image)
+            }
+            extractedImagesByLayer[layer] = retained
+        }
+        photoStatus = "PHOTO REMOVED FROM PREPARATION REEL"
     }
 
     @ViewBuilder
@@ -1947,8 +1939,15 @@ struct TrainingView: View {
                                         .frame(width: 88, height: 64)
                                         .clipped()
                                         .clipShape(RoundedRectangle(cornerRadius: 7))
-                                    Text(index < importedPhotoNames.count ? importedPhotoNames[index] : "CONTEXT")
-                                        .font(.caption2).lineLimit(1)
+                                    HStack(spacing: 3) {
+                                        Text(index < importedPhotoNames.count ? importedPhotoNames[index] : "CONTEXT")
+                                            .font(.caption2).lineLimit(1)
+                                        Button { removePreparationImage(at: index) } label: {
+                                            Image(systemName: "trash")
+                                        }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(.red)
+                                    }
                                 }
                             }
                             PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 10, matching: .images) {
@@ -2075,7 +2074,7 @@ struct TrainingView: View {
         }
         .sheet(item: $extractionRequest) { request in
             MVDImageExtractionSheet(images: preparationImages) { results in
-                extractedImagesByLayer[request.layer] = results.map { $0.image }
+                    extractedImagesByLayer[request.layer] = results
                 hvkLayer = request.layer
                 hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
             }

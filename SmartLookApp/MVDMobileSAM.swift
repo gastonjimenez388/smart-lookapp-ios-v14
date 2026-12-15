@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import CoreGraphics
 
 /// MobileSAM promptable segmenter. This is the iOS counterpart of Android's
 /// SmartSegmentEngine: one positive tap is sent to the encoder/decoder pair,
@@ -127,36 +128,17 @@ final class MVDMobileSAM {
             ))
             let planeSize = maskWidth * maskHeight
             guard allMaskValues.count >= planeSize else { return nil }
-            let tapMaskPoint = CGPoint(
-                x: modelX * CGFloat(maskWidth) / CGFloat(inputSize),
-                y: modelY * CGFloat(maskHeight) / CGFloat(inputSize)
-            )
-            // The decoder may return several candidate masks. Selecting the
-            // first plane is unreliable for small objects, because that plane
-            // can be the broad foreground proposal. Choose the proposal whose
-            // raw mask score is strongest exactly at the user's tap.
-            let tapX = min(max(Int(tapMaskPoint.x.rounded()), 0), maskWidth - 1)
-            let tapY = min(max(Int(tapMaskPoint.y.rounded()), 0), maskHeight - 1)
-            let candidateCount = max(1, allMaskValues.count / planeSize)
-            var selectedCandidate = 0
-            var bestCandidateScore = -Float.greatestFiniteMagnitude
-            for candidate in 0..<candidateCount {
-                let score = allMaskValues[candidate * planeSize + tapY * maskWidth + tapX]
-                if score > bestCandidateScore {
-                    bestCandidateScore = score
-                    selectedCandidate = candidate
-                }
-            }
-            let maskStart = selectedCandidate * planeSize
-            let maskValues = Array(allMaskValues[maskStart..<min(maskStart + planeSize, allMaskValues.count)])
-            guard maskValues.count == planeSize else { return nil }
+            // Android consumes result.get(0) directly. The validated iOS
+            // V12.7 extractor used the first mask plane as well. Do not pick
+            // another proposal by tap score because that can select the
+            // surrounding aircraft instead of the requested NLG assembly.
+            let maskValues = Array(allMaskValues[0..<planeSize])
             return render(
                 maskValues: maskValues,
                 maskWidth: maskWidth,
                 maskHeight: maskHeight,
                 source: sourceCGImage,
-                prep: prep,
-                tapMaskPoint: tapMaskPoint
+                prep: prep
             )
         } catch {
             print("MobileSAM inference error: \(error.localizedDescription)")
@@ -215,83 +197,28 @@ final class MVDMobileSAM {
         maskWidth: Int,
         maskHeight: Int,
         source: CGImage,
-        prep: Prep,
-        tapMaskPoint: CGPoint
+        prep: Prep
     ) -> UIImage? {
         let width = source.width
         let height = source.height
         guard !maskValues.isEmpty, let sourcePixels = rgbaBitmap(source, width: width, height: height) else { return nil }
         guard maskValues.count >= maskWidth * maskHeight else { return nil }
 
-        func maskValue(x: Int, y: Int) -> Float {
-            maskValues[y * maskWidth + x]
-        }
-
-        // MobileSAM can return small disconnected islands around a one-tap
-        // prompt, especially when the object occupies little of the photo.
-        // Keep only the foreground component that contains (or is nearest to)
-        // the actual tap. This prevents a generic mask from bringing along
-        // unrelated background regions while preserving the complete object.
-        let foreground = maskValues.map { $0 > threshold }
-        var visited = Array(repeating: false, count: maskWidth * maskHeight)
-        var bestComponent: [Int] = []
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        let tapX = min(max(tapMaskPoint.x, 0), CGFloat(maskWidth - 1))
-        let tapY = min(max(tapMaskPoint.y, 0), CGFloat(maskHeight - 1))
-        let neighbors = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
-
-        for startY in 0..<maskHeight {
-            for startX in 0..<maskWidth {
-                let start = startY * maskWidth + startX
-                guard foreground[start], !visited[start] else { continue }
-                var queue = [start]
-                var component: [Int] = []
-                visited[start] = true
-                var head = 0
-                while head < queue.count {
-                    let index = queue[head]
-                    head += 1
-                    component.append(index)
-                    let x = index % maskWidth
-                    let y = index / maskWidth
-                    for (dx, dy) in neighbors {
-                        let nx = x + dx
-                        let ny = y + dy
-                        guard nx >= 0, nx < maskWidth, ny >= 0, ny < maskHeight else { continue }
-                        let next = ny * maskWidth + nx
-                        if foreground[next], !visited[next] {
-                            visited[next] = true
-                            queue.append(next)
-                        }
-                    }
-                }
-                let nearestDistance = component.reduce(CGFloat.greatestFiniteMagnitude) { current, index in
-                    let x = CGFloat(index % maskWidth)
-                    let y = CGFloat(index / maskWidth)
-                    return min(current, hypot(x - tapX, y - tapY))
-                }
-                // Prefer the component nearest the tap; for ties keep the
-                // larger component so all connected parts of the object stay.
-                if nearestDistance < bestDistance - 0.5 ||
-                    (abs(nearestDistance - bestDistance) <= 0.5 && component.count > bestComponent.count) {
-                    bestDistance = nearestDistance
-                    bestComponent = component
-                }
-            }
-        }
-        guard !bestComponent.isEmpty else { return nil }
-        let selected = Set(bestComponent)
+        // Keep the complete foreground mask. This is the behavior validated
+        // in V12.7 and is important for assemblies such as NLG, where the
+        // strut, wheel and nearby connected pieces form one reference.
+        let selected = maskValues.map { $0 > threshold }
         var minX = maskWidth
         var minY = maskHeight
         var maxX = 0
         var maxY = 0
-        for index in bestComponent {
-            let x = index % maskWidth
-            let y = index / maskWidth
-            minX = min(minX, x)
-            minY = min(minY, y)
-            maxX = max(maxX, x)
-            maxY = max(maxY, y)
+        for y in 0..<maskHeight {
+            for x in 0..<maskWidth where selected[y * maskWidth + x] {
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x)
+                maxY = max(maxY, y)
+            }
         }
         guard minX < maxX, minY < maxY else { return nil }
 
@@ -306,8 +233,8 @@ final class MVDMobileSAM {
 
         let (left, top) = maskToSource(minX, minY)
         let (right, bottom) = maskToSource(maxX, maxY)
-        let outputWidth = max(1, right - left)
-        let outputHeight = max(1, bottom - top)
+        let outputWidth = min(width - left, max(1, right - left + 1))
+        let outputHeight = min(height - top, max(1, bottom - top + 1))
         var output = Array(repeating: UInt8(0), count: outputWidth * outputHeight * 4)
         for y in 0..<outputHeight {
             for x in 0..<outputWidth {
@@ -316,7 +243,7 @@ final class MVDMobileSAM {
                 let mx = min(max(Int(CGFloat(sourceX) * prep.scale) + prep.offsetX, 0), maskWidth - 1)
                 let my = min(max(Int(CGFloat(sourceY) * prep.scale) + prep.offsetY, 0), maskHeight - 1)
                 let destination = (y * outputWidth + x) * 4
-                if selected.contains(my * maskWidth + mx) {
+                if selected[my * maskWidth + mx] {
                     let sourceIndex = (sourceY * width + sourceX) * 4
                     output[destination] = sourcePixels[sourceIndex]
                     output[destination + 1] = sourcePixels[sourceIndex + 1]
@@ -344,7 +271,7 @@ final class MVDMobileSAM {
                 bitsPerPixel: 32,
                 bytesPerRow: outputWidth * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue,
                 provider: provider,
                 decode: nil,
                 shouldInterpolate: false,
@@ -372,13 +299,10 @@ final class MVDMobileSAM {
             bitsPerComponent: 8,
             bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
         ), let data = context.data else { return nil }
-        // Match UIKit's top-left image coordinates with the row order used by
-        // the Android Bitmap path. Without this transform, off-centre taps on
-        // portrait photos can be mirrored vertically before MobileSAM sees them.
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .none
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pointer = data.assumingMemoryBound(to: UInt8.self)
         return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
