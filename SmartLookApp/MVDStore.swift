@@ -254,6 +254,7 @@ final class MVDLocalStore: ObservableObject {
     @Published private(set) var lastSearchEmbedding: [Double] = []
     @Published private(set) var searchFeedback: [String: Bool] = [:]
     @Published private(set) var hvkIndexSummary = "locations=0, trainings=0"
+    @Published private(set) var lastHVKMatches: [String: MVDHVKMatch] = [:]
     private let hvkIndex = MVDHVKIndex()
     private let hvkQueue = DispatchQueue(label: "com.aeronexares.smartlookapp.hvk-index", qos: .userInitiated)
     private var hasPreparedPrivateTraining = false
@@ -828,9 +829,16 @@ final class MVDLocalStore: ObservableObject {
             matchesNose(item, route: route, wanted: wantedNose) &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
+        let semanticText = [manual, eicas, fim, maint].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: " ")
+        let multimodalQuery = MVDHVKMultimodalQuery.make(context: contextQuery, extracted: extractedQuery, text: semanticText)
         let hvkMatches = hvkQueue.sync {
-            hvkIndex.search(context: contextQuery, extracted: extractedQuery, limit: 50)
+            hvkIndex.search(context: multimodalQuery.contextImage,
+                            extracted: multimodalQuery.extractedImage,
+                            semantic: multimodalQuery.semantic,
+                            manual: manual,
+                            limit: 50)
         }
+        lastHVKMatches = Dictionary(uniqueKeysWithValues: hvkMatches.map { ($0.trainingId, $0) })
         let hvkScoreByTraining = Dictionary(uniqueKeysWithValues: hvkMatches.map { ($0.trainingId, $0.fusedScore) })
         return candidates.compactMap { item -> (legacy: Double, hvk: Double?, payload: MVDTrainingPayload)? in
             let best = item.imageEmbeddings.map { stored in
@@ -852,6 +860,11 @@ final class MVDLocalStore: ObservableObject {
             default: return lhs.legacy > rhs.legacy
             }
         }.prefix(10).map(\.payload)
+    }
+
+    func hvkMatch(for payload: MVDTrainingPayload) -> MVDHVKMatch? {
+        guard let trainingId = payload.hvkTrainingId else { return nil }
+        return lastHVKMatches[trainingId]
     }
 
     func hasTraining(for manual: String, nose: String) -> Bool {

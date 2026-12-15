@@ -126,9 +126,73 @@ enum MVDHVKLocationSessionStore {
 struct MVDHVKMatch: Hashable {
     var trainingId: String
     var locationId: String
+    var locationName: String
+    var contextLocationName: String
+    var partName: String
     var documentIds: [String]
     var layerScores: [MVDHVKLayer: Double]
     var fusedScore: Double
+}
+
+/// The evidence shown to the mechanic is deliberately derived from the
+/// hierarchy, not from a free-text label. This keeps the visual context
+/// deterministic and auditable.
+struct MVDHVKContextOverlay: Hashable {
+    var aircraftModel: String
+    var location: String
+    var context: String
+    var component: String
+    var document: String
+    var layers: [MVDHVKLayer: Double]
+    var fusedScore: Double
+
+    var path: [String] {
+        [location, context, component].filter { !$0.isEmpty }
+    }
+}
+
+/// Local multimodal query contract. The image vectors are produced by the
+/// bundled ONNX encoder; the semantic vector is generated locally from the
+/// search text. No external model, API or Ollama process is involved.
+struct MVDHVKMultimodalQuery {
+    let contextImage: [Float]
+    let extractedImage: [Float]?
+    let semantic: [Float]?
+
+    static func make(context: [Float], extracted: [Float]?, text: String) -> MVDHVKMultimodalQuery {
+        MVDHVKMultimodalQuery(contextImage: context,
+                              extractedImage: extracted,
+                              semantic: text.isEmpty ? nil : MVDHVKSemanticEncoder.vector(for: text))
+    }
+}
+
+enum MVDHVKSemanticEncoder {
+    static func vector(for text: String) -> [Float] {
+        var vector = Array(repeating: Float(0), count: 128)
+        for token in text.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+            var hash = UInt64(1469598103934665603)
+            for byte in token.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+            vector[Int(hash % 128)] += 1
+        }
+        let norm = sqrt(vector.reduce(0) { $0 + $1 * $1 })
+        return norm > 0 ? vector.map { $0 / norm } : vector
+    }
+}
+
+/// Contextual Fusion Engine. Missing layers are renormalized instead of
+/// being treated as zero, while a present LE/CE mismatch reduces confidence.
+enum MVDHVKContextualFusionEngine {
+    private static let weights: [MVDHVKLayer: Double] = [.LE: 0.15, .CE: 0.25, .PE: 0.45, .SE: 0.15]
+
+    static func fuse(_ scores: [MVDHVKLayer: Double]) -> Double {
+        let available = scores.keys.reduce(0) { $0 + (weights[$1] ?? 0) }
+        guard available > 0 else { return -1 }
+        let weighted = scores.reduce(0) { $0 + ($1.value * (weights[$1.key] ?? 0)) }
+        var result = weighted / available
+        if let le = scores[.LE], let ce = scores[.CE], le < 0.15, ce > 0.75 { result *= 0.70 }
+        if let pe = scores[.PE], let le = scores[.LE], pe > 0.80, le < 0.15 { result *= 0.70 }
+        return result
+    }
 }
 
 /// Reader for the complete local HVK hierarchy.  It never replaces previous
@@ -182,6 +246,9 @@ final class MVDHVKIndex {
             _ = manual // document filtering is applied by the owning payload index.
             return MVDHVKMatch(trainingId: relation.trainingId,
                                locationId: relation.locationId,
+                               locationName: locations[relation.locationId]?.locationName ?? relation.locationId,
+                               contextLocationName: relation.layers[.CE]?.first(where: { !$0.contextLocationName.isEmpty })?.contextLocationName ?? "",
+                               partName: relation.layers[.PE]?.first(where: { !$0.partName.isEmpty })?.partName ?? "",
                                documentIds: relation.documentIds.sorted(),
                                layerScores: scores,
                                fusedScore: fused)
@@ -246,10 +313,7 @@ final class MVDHVKIndex {
     }
 
     private func weightedFusion(_ scores: [MVDHVKLayer: Double]) -> Double {
-        let weights: [MVDHVKLayer: Double] = [.LE: 0.15, .CE: 0.25, .PE: 0.45, .SE: 0.15]
-        let available = scores.keys.reduce(0) { $0 + (weights[$1] ?? 0) }
-        guard available > 0 else { return -1 }
-        return scores.reduce(0) { $0 + ($1.value * (weights[$1.key] ?? 0)) } / available
+        MVDHVKContextualFusionEngine.fuse(scores)
     }
 
     private func string(_ object: [String: Any], _ key: String) -> String? {
@@ -318,6 +382,7 @@ enum MVDHVKTrainingStore {
                 "layer": layer.rawValue,
                 "ownerId": trainingId,
                 "locationId": location.id,
+                "partName": payload.partName,
                 "vectors": vectors,
                 "sourceIds": imageFiles,
                 "documentIds": documents.map(\.id),

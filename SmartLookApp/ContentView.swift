@@ -681,6 +681,7 @@ struct SearchView: View {
                             selectedCMM: selectedCMM,
                             sourceImage: sourceImage,
                             extractedImage: extractedImage,
+                            hvkMatch: store.hvkMatch(for: results[resultIndex]),
                             onNegativeFeedback: {
                                 store.registerSearchFeedback(for: results[resultIndex], positive: false)
                                 guard resultIndex + 1 < results.count else {
@@ -1008,6 +1009,7 @@ struct SearchResult: View {
     let selectedCMM: String
     let sourceImage: UIImage?
     let extractedImage: UIImage?
+    let hvkMatch: MVDHVKMatch?
     let onNegativeFeedback: () -> Void
     @State private var feedback: Bool?
     @State private var showQualificationStatus = false
@@ -1114,6 +1116,9 @@ struct SearchResult: View {
             Label("AI EXTRACTED", systemImage: "sparkles").font(.caption.weight(.bold)).foregroundStyle(.purple)
             Text("ATA \(payload.ataChapter.isEmpty ? "—" : payload.ataChapter)\(payload.subAta.isEmpty ? "" : "-\(payload.subAta)")").font(.title2.weight(.black))
             if !payload.partName.isEmpty { Text(payload.partName).font(.headline).foregroundStyle(.blue) }
+            if let hvkMatch {
+                MVDHVKContextOverlayView(model: payload.model, match: hvkMatch)
+            }
             Text("Manual: \(displayedManual.isEmpty ? "—" : displayedManual)")
             if !eicas.isEmpty {
                 Text("EICAS: \(payload.eicasMessage.isEmpty ? "—" : payload.eicasMessage)").foregroundStyle(.secondary)
@@ -1206,6 +1211,51 @@ struct SearchResult: View {
         .fullScreenCover(item: $documentTarget) { target in
             MVDDocumentBrowser(target: target)
         }
+    }
+}
+
+private struct MVDHVKContextOverlayView: View {
+    let model: String
+    let match: MVDHVKMatch
+
+    private func score(_ layer: MVDHVKLayer) -> String {
+        guard let value = match.layerScores[layer] else { return "—" }
+        return String(format: "%.0f%%", max(0, min(1, value)) * 100)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("DYNAMIC CONTEXT OVERLAY", systemImage: "scope")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.cyan)
+            Text([model, match.locationName, match.contextLocationName, match.partName]
+                .filter { !$0.isEmpty }
+                .joined(separator: "  ›  "))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+            HStack(spacing: 8) {
+                ForEach(MVDHVKLayer.allCases, id: \.self) { layer in
+                    VStack(spacing: 2) {
+                        Text(layer.rawValue).font(.caption2.weight(.bold))
+                        Text(score(layer)).font(.caption2.monospacedDigit())
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                VStack(spacing: 2) {
+                    Text("FUSED").font(.caption2.weight(.bold))
+                    Text(String(format: "%.0f%%", max(0, min(1, match.fusedScore)) * 100))
+                        .font(.caption2.monospacedDigit())
+                }
+                .frame(maxWidth: .infinity)
+            }
+            Text("LOCAL HVK • ALL AVAILABLE LAYERS FUSED")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .background(Color.cyan.opacity(0.10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cyan.opacity(0.45), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
