@@ -1748,8 +1748,9 @@ struct TrainingView: View {
     private func addHVKDocument() {
         let url = hvkDocumentURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty else { return }
-        let ata = mvdDocumentATA(from: url) ?? ""
-        let pieces = ata.split(separator: "-").map(String.init)
+        let decoded = url.removingPercentEncoding ?? url
+        let ataRange = decoded.range(of: #"(?<![0-9])[0-9]{2}-[0-9]{2}-[0-9]{2}(?![0-9])"#, options: .regularExpression)
+        let pieces = ataRange.map { decoded[$0].split(separator: "-").map(String.init) } ?? []
         hvkDocuments.append(MVDHVKDocumentRef(
             id: "\(session.aircraft?.customer ?? "AA")-\(session.aircraft?.model ?? "MODEL"):\(hvkDocumentType)-\(hvkDocuments.count + 1)",
             type: hvkDocumentType, url: url, ata: pieces.first ?? "",
@@ -1766,20 +1767,32 @@ struct TrainingView: View {
         hvkStatus = "CREATING \(hvkLayer.rawValue) + SE…"
         hvkLayerStates[hvkLayer.rawValue] = "READY"
         let contextOption = MVDHVKContextCatalog.all.first { $0.name == hvkContextName }
-        let payload = MVDTrainingPayload(
-            recordId: "TRAINING-\(session.nose)-\(hvkTrainingId)", aircraftNose: session.nose,
-            model: session.aircraft?.model ?? "N/A", manufacturer: session.aircraft?.manufacturer ?? "Boeing",
-            customerCode: session.aircraft?.customer ?? "DEMO", manualType: hvkDocuments.first?.type ?? "AMM",
-            ataChapter: hvkDocuments.first?.ata ?? "N/A", subAta: hvkDocuments.first?.subAta ?? "",
-            partName: partName.isEmpty ? "HVK COMPONENT" : partName,
-            pinpointLink: hvkDocuments.first?.url ?? "", trainingProcedureLink: hvkDocuments.first?.url ?? "",
-            description: description.isEmpty ? extractedText : description, imageFiles: importedPhotoNames,
-            hvkSchemaVersion: 1, hvkTrainingId: hvkTrainingId, sharedLocationId: location.id,
-            locationName: location.name,
-            hvkContextLocationId: hvkLayer == .CE ? contextOption?.id : nil,
-            hvkContextLocationName: hvkLayer == .CE ? contextOption?.name : nil,
-            hvkLayerStates: hvkLayerStates, hvkDocuments: hvkDocuments
-        )
+        let aircraft = session.aircraft
+        let document = hvkDocuments.first
+        var payload = MVDTrainingPayload()
+        payload.recordId = "TRAINING-\(session.nose)-\(hvkTrainingId)"
+        payload.aircraftNose = session.nose
+        payload.model = aircraft?.model ?? "N/A"
+        payload.manufacturer = aircraft?.manufacturer ?? "Boeing"
+        payload.customerCode = aircraft?.customer ?? "DEMO"
+        payload.manualType = document?.type ?? "AMM"
+        payload.ataChapter = document?.ata ?? "N/A"
+        payload.subAta = document?.subAta ?? ""
+        payload.partName = partName.isEmpty ? "HVK COMPONENT" : partName
+        payload.pinpointLink = document?.url ?? ""
+        payload.trainingProcedureLink = payload.pinpointLink
+        payload.description = description.isEmpty ? extractedText : description
+        payload.imageFiles = importedPhotoNames
+        payload.hvkSchemaVersion = 1
+        payload.hvkTrainingId = hvkTrainingId
+        payload.hvkDocuments = hvkDocuments
+        payload.sharedLocationId = location.id
+        payload.locationName = location.name
+        if hvkLayer == .CE {
+            payload.hvkContextLocationId = contextOption?.id
+            payload.hvkContextLocationName = contextOption?.name
+        }
+        payload.hvkLayerStates = hvkLayerStates
         Task {
             do {
                 let enriched = try await MVDHVKTrainingStore.saveLayer(
