@@ -9,6 +9,8 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
+    env:
+      APP_BUNDLE: build/DerivedData/Build/Products/Release-iphoneos/SmartLookApp.app
     steps:
       - name: Check out sanitized source
         uses: actions/checkout@v4
@@ -37,7 +39,6 @@ jobs:
             -sdk iphoneos \
             -configuration Release \
             -derivedDataPath build/DerivedData \
-            CONFIGURATION_BUILD_DIR="$PWD/build/App" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             DEVELOPMENT_TEAM="" \
@@ -46,15 +47,16 @@ jobs:
       - name: Ensure standalone logo resource
         run: |
           set -euo pipefail
-          cp SmartLookApp/SmartLookAppLogo.png build/App/SmartLookApp.app/SmartLookAppLogo.png
+          cp SmartLookApp/SmartLookAppLogo.png "$APP_BUNDLE/SmartLookAppLogo.png"
 
       - name: Package unsigned IPA
         run: |
           set -euo pipefail
           mkdir -p build/Payload
-          cp -R build/App/SmartLookApp.app build/Payload/
+          cp -R "$APP_BUNDLE" build/Payload/
           app=build/Payload/SmartLookApp.app
           plutil -lint "$app/Info.plist"
+          test -s "$app/ZIPFoundation_Privacy.bundle/PrivacyInfo.xcprivacy"
           device_families=$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$app/Info.plist")
           if ! grep -Eq '^[[:space:]]*2[[:space:]]*$' <<< "$device_families"; then
             echo 'The app bundle does not declare iPad support.' >&2
