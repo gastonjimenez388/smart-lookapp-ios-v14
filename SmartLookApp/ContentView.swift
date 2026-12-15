@@ -422,6 +422,23 @@ struct SearchView: View {
         componentManuals.contains(manual) ? manual : componentManuals[0]
     }
 
+    private func persistHVKLocationSession(from payload: MVDTrainingPayload) {
+        guard let locationId = payload.sharedLocationId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !locationId.isEmpty else { return }
+        let namedLocation = payload.locationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let locationName = namedLocation.isEmpty ? (MVDHVKLocationCatalog.find(locationId)?.name ?? locationId) : namedLocation
+        MVDHVKLocationSessionStore.save(MVDHVKLocationSession(
+            sessionId: payload.hvkTrainingId ?? "LOC-(locationId)",
+            locationId: locationId,
+            locationName: locationName,
+            customer: payload.customerCode,
+            manufacturer: payload.manufacturer,
+            model: payload.model,
+            aircraftNose: session.nose,
+            createdAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)
+        ))
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -579,6 +596,9 @@ struct SearchView: View {
                         results = store.search(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                     }
                     resultIndex = 0
+                    if let first = results.first {
+                        persistHVKLocationSession(from: first)
+                    }
                     searchStatus = results.isEmpty
                         ? (store.hasMatchOutsideManual(eicas: eicas, fim: fim, maint: maint, manual: manual, nose: session.nose, cmmNumber: selectedCMM)
                             ? "NOT FOUND IN \(manual)"

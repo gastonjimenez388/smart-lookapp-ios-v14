@@ -80,6 +80,40 @@ struct MVDHVKTrainingRelation: Hashable {
     var layers: [MVDHVKLayer: [MVDHVKLayerSnapshot]] = [:]
 }
 
+/// Shared location context carried across Training, Search and Mate.  The
+/// session is local to the aircraft/model/customer scope and never replaces a
+/// canonical location ID with a free-text synonym.
+struct MVDHVKLocationSession: Codable, Hashable {
+    var sessionId: String
+    var locationId: String
+    var locationName: String
+    var customer: String
+    var manufacturer: String
+    var model: String
+    var aircraftNose: String
+    var createdAtEpochMs: Int64
+}
+
+enum MVDHVKLocationSessionStore {
+    private static var url: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SmartLookApp", isDirectory: true)
+            .appendingPathComponent("active_hvk_location_session.json")
+    }
+
+    static func save(_ session: MVDHVKLocationSession) {
+        let folder = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func load() -> MVDHVKLocationSession? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(MVDHVKLocationSession.self, from: data)
+    }
+}
+
 struct MVDHVKMatch: Hashable {
     var trainingId: String
     var locationId: String
@@ -96,9 +130,12 @@ final class MVDHVKIndex {
 
     var summary: String { "locations=\(locations.count), trainings=\(trainings.count)" }
 
-    func load(root: URL, customer: String, manufacturer: String, model: String) {
+    func reset() {
         locations.removeAll()
         trainings.removeAll()
+    }
+
+    func load(root: URL, customer: String, manufacturer: String, model: String) {
         let base = root
             .appendingPathComponent("TrainingData", isDirectory: true)
             .appendingPathComponent(customer, isDirectory: true)
@@ -107,6 +144,20 @@ final class MVDHVKIndex {
         guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { return }
         for case let url as URL in files where url.pathExtension.lowercased() == "json" {
             ingest(url)
+        }
+    }
+
+    /// Links the JSON training records with their sidecar relation without
+    /// discarding any vectors already loaded from the HVK hierarchy.
+    func attach(payloads: [MVDTrainingPayload]) {
+        for payload in payloads {
+            guard let trainingId = payload.hvkTrainingId?.nilIfEmpty,
+                  let locationId = payload.sharedLocationId?.nilIfEmpty else { continue }
+            var relation = trainings[trainingId] ?? MVDHVKTrainingRelation(trainingId: trainingId, locationId: locationId)
+            if relation.locationId.isEmpty { relation.locationId = locationId }
+            let documentId = payload.hvkDocumentId ?? "(payload.ucid):(payload.manualType)"
+            if !documentId.isEmpty { relation.documentIds.insert(documentId) }
+            trainings[trainingId] = relation
         }
     }
 

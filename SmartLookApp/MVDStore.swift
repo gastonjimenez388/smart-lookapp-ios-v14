@@ -253,6 +253,9 @@ final class MVDLocalStore: ObservableObject {
 
     @Published private(set) var lastSearchEmbedding: [Double] = []
     @Published private(set) var searchFeedback: [String: Bool] = [:]
+    @Published private(set) var hvkIndexSummary = "locations=0, trainings=0"
+    private let hvkIndex = MVDHVKIndex()
+    private let hvkQueue = DispatchQueue(label: "com.aeronexares.smartlookapp.hvk-index", qos: .userInitiated)
     private var hasPreparedPrivateTraining = false
 
     init() {}
@@ -339,6 +342,30 @@ final class MVDLocalStore: ObservableObject {
         training.append(contentsOf: snapshot.training)
         routeByTrainingID = snapshot.routes
         audit = makeAuditItems(from: snapshot.training, routes: snapshot.routes)
+        rebuildHVKIndex(from: snapshot.training)
+    }
+
+    /// Builds the complete local HVK index from every installed customer/model
+    /// scope. Existing legacy records remain in the normal training index;
+    /// HVK is an additional relation layer, never a replacement.
+    private func rebuildHVKIndex(from payloads: [MVDTrainingPayload]) {
+        let scopes = Set(payloads.map {
+            "\($0.customerCode)|\($0.manufacturer)|\($0.model)"
+        }.filter { !$0.hasPrefix("||") })
+        let roots = privateTrainingRoots()
+        let summary = hvkQueue.sync { () -> String in
+            hvkIndex.reset()
+            for scope in scopes {
+                let values = scope.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                guard values.count == 3, !values[0].isEmpty, !values[1].isEmpty, !values[2].isEmpty else { continue }
+                for root in roots {
+                    hvkIndex.load(root: root, customer: values[0], manufacturer: values[1], model: values[2])
+                }
+            }
+            hvkIndex.attach(payloads: payloads)
+            return hvkIndex.summary
+        }
+        hvkIndexSummary = summary
     }
 
     private func saveCachedTrainingIndex(_ snapshot: (training: [MVDTrainingPayload], routes: [String: MVDTrainingRoute])) {
@@ -801,16 +828,30 @@ final class MVDLocalStore: ObservableObject {
             matchesNose(item, route: route, wanted: wantedNose) &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
-        return candidates.compactMap { item -> (Double, MVDTrainingPayload)? in
+        let hvkMatches = hvkQueue.sync {
+            hvkIndex.search(context: contextQuery, extracted: extractedQuery, limit: 50)
+        }
+        let hvkScoreByTraining = Dictionary(uniqueKeysWithValues: hvkMatches.map { ($0.trainingId, $0.fusedScore) })
+        return candidates.compactMap { item -> (legacy: Double, hvk: Double?, payload: MVDTrainingPayload)? in
             let best = item.imageEmbeddings.map { stored in
                 let contextScore = MVDOnnxEmbedding.cosine(contextQuery, stored)
                 guard let extractedQuery else { return contextScore }
                 let extractedScore = MVDOnnxEmbedding.cosine(extractedQuery, stored)
                 return MVDVisualSearchFormula.contextWeight * contextScore + MVDVisualSearchFormula.extractedWeight * extractedScore
             }.max() ?? 0
-            guard best > 0 else { return nil }
-            return (best, item)
-        }.sorted { $0.0 > $1.0 }.prefix(10).map(\.1)
+            guard best > 0 || item.hvkTrainingId.flatMap({ hvkScoreByTraining[$0] }) != nil else { return nil }
+            let hvk = item.hvkTrainingId.flatMap { hvkScoreByTraining[$0] }
+            return (best, hvk, item)
+        }.sorted { lhs, rhs in
+            // A complete HVK relation takes precedence over the legacy
+            // visual score. Legacy-only records remain available as fallback.
+            switch (lhs.hvk, rhs.hvk) {
+            case let (left?, right?): return left > right
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return lhs.legacy > rhs.legacy
+            }
+        }.prefix(10).map(\.payload)
     }
 
     func hasTraining(for manual: String, nose: String) -> Bool {

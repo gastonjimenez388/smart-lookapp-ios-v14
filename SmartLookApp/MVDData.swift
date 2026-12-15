@@ -236,6 +236,7 @@ struct MVDTrainingPayload: Codable, Identifiable {
     // decoding of all V13/V12 records already installed on the device.
     var hvkSchemaVersion: Int? = nil
     var hvkTrainingId: String? = nil
+    var hvkDocumentId: String? = nil
     var sharedLocationId: String? = nil
     var locationName: String? = nil
     var hvkLayerStates: [String: String]? = nil
