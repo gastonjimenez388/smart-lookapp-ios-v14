@@ -11,6 +11,9 @@ Pod::Spec.new do |s|
     :sha256 => '8498752030e3c50d18c36335e1ad0460cb426c244d878f874a81b21d8780ff8c'
   }
   s.ios.deployment_target = '16.0'
+  s.static_framework = true
+  s.library = 'c++'
+  s.weak_framework = 'CoreML'
   s.vendored_frameworks = 'onnxruntime.xcframework'
   s.source_files = 'Headers/**/*.h'
   s.public_header_files = 'Headers/**/*.h'

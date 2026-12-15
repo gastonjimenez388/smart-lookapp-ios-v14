@@ -35,7 +35,6 @@ jobs:
             -workspace SmartLookApp.xcworkspace \
             -scheme SmartLookApp \
             -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
             -configuration Release \
             -derivedDataPath build/DerivedData \
             CONFIGURATION_BUILD_DIR="$PWD/build/App" \
@@ -56,6 +55,11 @@ jobs:
           cp -R build/App/SmartLookApp.app build/Payload/
           app=build/Payload/SmartLookApp.app
           plutil -lint "$app/Info.plist"
+          device_families=$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$app/Info.plist")
+          if ! grep -Eq '^[[:space:]]*2[[:space:]]*$' <<< "$device_families"; then
+            echo 'The app bundle does not declare iPad support.' >&2
+            exit 1
+          fi
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo -verify_arch arm64 "$app/$executable"
           for resource in SmartLookAppLogo.png mobile_sam.onnx mobile_sam_encoder.onnx mobilenetv2_embedding.onnx mobilenetv2_embedding.onnx.data; do

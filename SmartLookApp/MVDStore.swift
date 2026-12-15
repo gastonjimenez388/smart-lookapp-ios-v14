@@ -1138,7 +1138,7 @@ private enum MVDPrivateArchiveImporter {
     }
 
     private static func importArchive(_ archiveURL: URL, documents: URL) {
-        guard let archive = Archive(url: archiveURL, accessMode: .read) else { return }
+        guard let archive = try? Archive(url: archiveURL, accessMode: .read) else { return }
         let regularEntries = archive.filter { $0.type == .file }
         guard let firstPath = regularEntries.first?.path else { return }
         let firstComponent = firstPath.split(separator: "/").first.map(String.init)?.uppercased()
