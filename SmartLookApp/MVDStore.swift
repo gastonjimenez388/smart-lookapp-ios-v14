@@ -829,8 +829,7 @@ final class MVDLocalStore: ObservableObject {
             matchesNose(item, route: route, wanted: wantedNose) &&
             (wantedCMM.isEmpty || normalized(item.cmmNumber) == wantedCMM || normalized(item.cmmNumber).isEmpty)
         }
-        let semanticText = [manual, eicas, fim, maint].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: " ")
-        let multimodalQuery = MVDHVKMultimodalQuery.make(context: contextQuery, extracted: extractedQuery, text: semanticText)
+        let multimodalQuery = MVDHVKMultimodalQuery.make(context: contextQuery, extracted: extractedQuery, text: manual)
         let hvkMatches = hvkQueue.sync {
             hvkIndex.search(context: multimodalQuery.contextImage,
                             extracted: multimodalQuery.extractedImage,
@@ -843,12 +842,13 @@ final class MVDLocalStore: ObservableObject {
         for item in candidates {
             if let trainingId = item.hvkTrainingId { payloadByTraining[trainingId] = item }
         }
-        let hvkScoreByTraining = Dictionary(uniqueKeysWithValues: hvkMatches.map {
-            let owner = payloadByTraining[$0.trainingId]
-            let scope = "\(owner?.customerCode ?? "")|\(owner?.manufacturer ?? "")|\(owner?.model ?? aircraft)"
-            return ($0.trainingId, MVDAdaptiveLearningEngine.shared.adjustedScore(scope: scope,
-                                                                            raw: $0.fusedScore,
-                                                                            layerScores: $0.layerScores))
+        let hvkScoreByTraining = Dictionary(uniqueKeysWithValues: hvkMatches.compactMap { match -> (String, Double)? in
+            guard let owner = payloadByTraining[match.trainingId] else { return nil }
+            let scope = "\(owner.customerCode)|\(owner.manufacturer)|\(owner.model)"
+            let score = MVDAdaptiveLearningEngine.shared.adjustedScore(scope: scope,
+                                                                       raw: match.fusedScore,
+                                                                       layerScores: match.layerScores)
+            return (match.trainingId, score)
         })
         return candidates.compactMap { item -> (legacy: Double, hvk: Double?, payload: MVDTrainingPayload)? in
             let best = item.imageEmbeddings.map { stored in
