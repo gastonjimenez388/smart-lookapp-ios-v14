@@ -232,6 +232,16 @@ struct MVDTrainingPayload: Codable, Identifiable {
     var imageFiles: [String] = []
     var imageEmbeddings: [[Float]] = []
 
+    // V14 Hierarchical Visual Knowledge metadata. Optional defaults preserve
+    // decoding of all V13/V12 records already installed on the device.
+    var hvkSchemaVersion: Int? = nil
+    var hvkTrainingId: String? = nil
+    var sharedLocationId: String? = nil
+    var locationName: String? = nil
+    var hvkLayerStates: [String: String]? = nil
+    var hvkSemanticFingerprint: String? = nil
+    var hvkSemanticEmbedding: [Float]? = nil
+
     /// First real web document link, matching Android's extractDocumentUrl().
     var documentURL: URL? {
         [pinpointLink, trainingProcedureLink, checkLink, riiLink, lmpLink, etopsLink, eoLink, aadrLink]

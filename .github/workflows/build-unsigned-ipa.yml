@@ -1,4 +1,4 @@
-name: Build unsigned iOS IPA
+name: Build unsigned iOS V14 IPA
 
 on:
   workflow_dispatch:
@@ -58,9 +58,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="ios-build-${GITHUB_RUN_NUMBER}"
+          tag="ios-v14.0.0-build-${GITHUB_RUN_NUMBER}"
           gh release create "$tag" build/SmartLookApp-unsigned.ipa \
             --repo "$GITHUB_REPOSITORY" \
-            --title "SmartLookApp iOS build ${GITHUB_RUN_NUMBER}" \
-            --notes "Unsigned IPA generated from the published main branch." \
+            --title "SmartLookApp iOS V14 build ${GITHUB_RUN_NUMBER}" \
+            --notes "Unsigned IPA generated from the published iOS V14 branch." \
             --prerelease
