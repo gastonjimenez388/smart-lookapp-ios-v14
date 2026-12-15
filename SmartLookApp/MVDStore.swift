@@ -839,7 +839,17 @@ final class MVDLocalStore: ObservableObject {
                             limit: 50)
         }
         lastHVKMatches = Dictionary(uniqueKeysWithValues: hvkMatches.map { ($0.trainingId, $0) })
-        let hvkScoreByTraining = Dictionary(uniqueKeysWithValues: hvkMatches.map { ($0.trainingId, $0.fusedScore) })
+        var payloadByTraining: [String: MVDTrainingPayload] = [:]
+        for item in candidates {
+            if let trainingId = item.hvkTrainingId { payloadByTraining[trainingId] = item }
+        }
+        let hvkScoreByTraining = Dictionary(uniqueKeysWithValues: hvkMatches.map {
+            let owner = payloadByTraining[$0.trainingId]
+            let scope = "\(owner?.customerCode ?? "")|\(owner?.manufacturer ?? "")|\(owner?.model ?? aircraft)"
+            return ($0.trainingId, MVDAdaptiveLearningEngine.shared.adjustedScore(scope: scope,
+                                                                            raw: $0.fusedScore,
+                                                                            layerScores: $0.layerScores))
+        })
         return candidates.compactMap { item -> (legacy: Double, hvk: Double?, payload: MVDTrainingPayload)? in
             let best = item.imageEmbeddings.map { stored in
                 let contextScore = MVDOnnxEmbedding.cosine(contextQuery, stored)
@@ -1042,6 +1052,14 @@ final class MVDLocalStore: ObservableObject {
                       payload.partName, payload.ataChapter, payload.description]
         lastSearchEmbedding = MVDLocalEmbedding.vector(for: fields.joined(separator: " "))
         searchFeedback[payload.id] = positive
+        if let trainingId = payload.hvkTrainingId,
+           let match = lastHVKMatches[trainingId] {
+            let scope = "\(payload.customerCode)|\(payload.manufacturer)|\(payload.model)"
+            MVDAdaptiveLearningEngine.shared.recordFeedback(scope: scope,
+                                                             trainingId: trainingId,
+                                                             match: match,
+                                                             positive: positive)
+        }
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SearchFeedback", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -195,6 +195,146 @@ enum MVDHVKContextualFusionEngine {
     }
 }
 
+struct MVDAdaptiveLearningState: Codable {
+    var schemaVersion: Int = 1
+    var weights: [Float] = [0.15, 0.25, 0.45, 0.15]
+    var bias: Float = 0
+    var firstMoment: [Float] = [0, 0, 0, 0]
+    var secondMoment: [Float] = [0, 0, 0, 0]
+    var biasFirstMoment: Float = 0
+    var biasSecondMoment: Float = 0
+    var step: Int = 0
+}
+
+struct MVDRehearsalSample: Codable {
+    var timestamp: Int64
+    var scope: String
+    var trainingId: String
+    var features: [Float]
+    var label: Float
+    var loss: Float
+}
+
+/// Local adaptive learning. Feedback changes the scope's ranking parameters,
+/// never blacklists an image/training and never deletes the original HVK data.
+final class MVDAdaptiveLearningEngine {
+    static let shared = MVDAdaptiveLearningEngine()
+    private let lock = NSLock()
+    private let learningRate: Float = 0.015
+    private let beta1: Float = 0.9
+    private let beta2: Float = 0.999
+    private let epsilon: Float = 0.000001
+    private let bufferLimit = 256
+    private let replayCount = 4
+    private init() {}
+
+    func adjustedScore(scope: String, raw: Double, layerScores: [MVDHVKLayer: Double]) -> Double {
+        let features = Self.features(layerScores)
+        let state = withState(scope) { $0 }
+        let learned = Double(Self.relu(Self.dot(state.weights, features) + state.bias))
+        return max(-1, min(1, raw + ((learned - 0.5) * 0.20)))
+    }
+
+    func recordFeedback(scope: String, trainingId: String, match: MVDHVKMatch, positive: Bool) {
+        let features = Self.features(match.layerScores)
+        let label: Float = positive ? 1 : 0
+        lock.lock()
+        defer { lock.unlock() }
+        var state = readState(scope)
+
+        // Rehearsal protects prior learning from catastrophic forgetting.
+        let oldSamples = readBuffer(scope).suffix(replayCount)
+        for sample in oldSamples { apply(sample.features, label: sample.label, to: &state) }
+        let before = Self.relu(Self.dot(state.weights, features) + state.bias)
+        apply(features, label: label, to: &state)
+        let loss = (before - label) * (before - label)
+        writeState(state, scope: scope)
+        appendHistory(MVDRehearsalSample(timestamp: Int64(Date().timeIntervalSince1970 * 1000),
+                                         scope: scope, trainingId: trainingId,
+                                         features: features, label: label, loss: loss), scope: scope)
+    }
+
+    private func apply(_ features: [Float], label: Float, to state: inout MVDAdaptiveLearningState) {
+        guard features.count == 4, state.weights.count == 4 else { return }
+        let z = Self.dot(state.weights, features) + state.bias
+        let prediction = Self.relu(z)
+        let error = prediction - label
+        let derivative: Float = z > 0 ? 1 : 0
+        let gradient = error * derivative
+        state.step += 1
+        let step = Float(state.step)
+        for index in 0..<4 {
+            let g = gradient * features[index]
+            state.firstMoment[index] = beta1 * state.firstMoment[index] + (1 - beta1) * g
+            state.secondMoment[index] = beta2 * state.secondMoment[index] + (1 - beta2) * g * g
+            let mHat = state.firstMoment[index] / (1 - pow(beta1, step))
+            let vHat = state.secondMoment[index] / (1 - pow(beta2, step))
+            state.weights[index] -= learningRate * mHat / (sqrt(vHat) + epsilon)
+        }
+        state.biasFirstMoment = beta1 * state.biasFirstMoment + (1 - beta1) * gradient
+        state.biasSecondMoment = beta2 * state.biasSecondMoment + (1 - beta2) * gradient * gradient
+        let biasM = state.biasFirstMoment / (1 - pow(beta1, step))
+        let biasV = state.biasSecondMoment / (1 - pow(beta2, step))
+        state.bias -= learningRate * biasM / (sqrt(biasV) + epsilon)
+    }
+
+    private func withState(_ scope: String, _ body: (MVDAdaptiveLearningState) -> MVDAdaptiveLearningState) -> MVDAdaptiveLearningState {
+        lock.lock(); defer { lock.unlock() }
+        return body(readState(scope))
+    }
+
+    private func readState(_ scope: String) -> MVDAdaptiveLearningState {
+        guard let data = try? Data(contentsOf: stateURL(scope: scope)),
+              let state = try? JSONDecoder().decode(MVDAdaptiveLearningState.self, from: data) else { return MVDAdaptiveLearningState() }
+        return state
+    }
+
+    private func writeState(_ state: MVDAdaptiveLearningState, scope: String) {
+        let url = stateURL(scope: scope)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(state) { try? data.write(to: url, options: .atomic) }
+    }
+
+    private func readBuffer(_ scope: String) -> [MVDRehearsalSample] {
+        guard let data = try? Data(contentsOf: bufferURL(scope: scope)),
+              let value = try? JSONDecoder().decode([MVDRehearsalSample].self, from: data) else { return [] }
+        return value
+    }
+
+    private func appendHistory(_ sample: MVDRehearsalSample, scope: String) {
+        let directory = stateURL(scope: scope).deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(sample), let line = String(data: data, encoding: .utf8) {
+            let history = directory.appendingPathComponent("feedback_history.jsonl")
+            if let handle = try? FileHandle(forWritingTo: history) {
+                handle.seekToEndOfFile()
+                handle.write((line + "\n").data(using: .utf8)!)
+                handle.closeFile()
+            } else if let data = (line + "\n").data(using: .utf8) {
+                try? data.write(to: history, options: .atomic)
+            }
+        }
+        var buffer = readBuffer(scope)
+        buffer.append(sample)
+        if buffer.count > bufferLimit { buffer.removeFirst(buffer.count - bufferLimit) }
+        if let data = try? JSONEncoder().encode(buffer) { try? data.write(to: bufferURL(scope: scope), options: .atomic) }
+    }
+
+    private func stateURL(scope: String) -> URL { baseURL(scope: scope).appendingPathComponent("state.json") }
+    private func bufferURL(scope: String) -> URL { baseURL(scope: scope).appendingPathComponent("rehearsal_buffer.json") }
+    private func baseURL(scope: String) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SmartLookApp/AdaptiveLearning", isDirectory: true)
+            .appendingPathComponent(scope.replacingOccurrences(of: "/", with: "_"), isDirectory: true)
+    }
+
+    private static func features(_ scores: [MVDHVKLayer: Double]) -> [Float] {
+        [.LE, .CE, .PE, .SE].map { Float(max(0, min(1, scores[$0] ?? 0))) }
+    }
+    private static func dot(_ lhs: [Float], _ rhs: [Float]) -> Float { zip(lhs, rhs).reduce(0) { $0 + $1.0 * $1.1 } }
+    private static func relu(_ value: Float) -> Float { max(0, value) }
+}
+
 /// Reader for the complete local HVK hierarchy.  It never replaces previous
 /// vectors: every sidecar and every location record contributes candidates.
 final class MVDHVKIndex {
