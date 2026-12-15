@@ -6,6 +6,8 @@ on:
     paths:
       - "SmartLookApp/**"
       - "SmartLookApp.xcodeproj/**"
+      - "Podfile"
+      - "Vendor/**"
       - ".github/workflows/build-unsigned-ipa.yml"
 
 permissions:
