@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
-          xcrun lipo -verify_arch arm64 "$app/$executable"
+          xcrun lipo "$app/$executable" -verify_arch arm64
           for resource in SmartLookAppLogo.png mobile_sam.onnx mobile_sam_encoder.onnx mobilenetv2_embedding.onnx mobilenetv2_embedding.onnx.data; do
             test -s "$app/$resource"
           done
