@@ -66,10 +66,6 @@ final class MVDMobileSAM {
             guard let encoderOutputName = encoderOutputNames.first,
                   let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
-            let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
-            let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
-
-
             // Match Android exactly for the initial extraction: one positive
             // point, no synthetic ring and no padded negative prompts.
             let promptPoints: [CGPoint] = [normalizedPoint]
@@ -271,7 +267,7 @@ final class MVDMobileSAM {
                 bitsPerPixel: 32,
                 bytesPerRow: outputWidth * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue,
+                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
                 provider: provider,
                 decode: nil,
                 shouldInterpolate: false,
@@ -299,7 +295,7 @@ final class MVDMobileSAM {
             bitsPerComponent: 8,
             bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
         ), let data = context.data else { return nil }
         context.setBlendMode(.copy)
         context.interpolationQuality = .none
