@@ -2436,6 +2436,16 @@ extension UIImage {
 }
 
 private enum MVDImageExtractor {
+    /// Runs MobileSAM on the complete image. Keeping the original image and
+    /// normalized point together avoids a second crop coordinate transform at
+    /// the edges of the displayed photo.
+    static func extractTouchWindowWithMobileSAM(_ image: UIImage, normalizedPoint: CGPoint) -> UIImage? {
+        return MVDMobileSAM.shared.extract(image.normalizedForVision(), normalizedPoint: CGPoint(
+            x: min(max(normalizedPoint.x, 0), 1),
+            y: min(max(normalizedPoint.y, 0), 1)
+        ))
+    }
+
     static func extract(_ image: UIImage, normalizedPoint: CGPoint?) -> UIImage? {
         guard #available(iOS 17.0, *), let sourceCGImage = image.cgImage else { return nil }
         var workingImage = image
