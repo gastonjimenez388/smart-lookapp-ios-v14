@@ -893,6 +893,7 @@ private struct MVDImagePreview: View {
 private struct MVDLayerExtractionRequest: Identifiable {
     let id = UUID()
     let layer: MVDHVKLayer
+    let sourceIndex: Int
 }
 
 private enum MOCIssueSender {
@@ -1719,6 +1720,7 @@ struct TrainingView: View {
     /// Preparation reel. These images are the visual context and remain
     /// available while the trainer prepares each HVK layer.
     @State private var preparationImages: [UIImage] = []
+    @State private var selectedPreparationIndex = 0
     /// One independent extraction collection per layer. Changing LE/CE/PE
     /// never clears another layer's extraction.
     @State private var extractedImagesByLayer: [MVDHVKLayer: [MVDExtractedTrainingImage]] = [:]
@@ -1841,7 +1843,8 @@ struct TrainingView: View {
             hvkStatus = "LOAD IMAGES INTO THE PREPARATION REEL FIRST"
             return
         }
-        extractionRequest = MVDLayerExtractionRequest(layer: layer)
+        let sourceIndex = min(max(selectedPreparationIndex, 0), preparationImages.count - 1)
+        extractionRequest = MVDLayerExtractionRequest(layer: layer, sourceIndex: sourceIndex)
     }
 
     private func layerPreview(_ layer: MVDHVKLayer) -> UIImage? {
@@ -1852,6 +1855,7 @@ struct TrainingView: View {
         guard preparationImages.indices.contains(index) else { return }
         preparationImages.remove(at: index)
         if importedPhotoNames.indices.contains(index) { importedPhotoNames.remove(at: index) }
+        selectedPreparationIndex = min(selectedPreparationIndex, max(0, preparationImages.count - 1))
         for layer in [MVDHVKLayer.LE, .CE, .PE] {
             let retained = (extractedImagesByLayer[layer] ?? []).compactMap { item -> MVDExtractedTrainingImage? in
                 guard item.sourceIndex != index else { return nil }
@@ -1939,6 +1943,8 @@ struct TrainingView: View {
                                         .frame(width: 88, height: 64)
                                         .clipped()
                                         .clipShape(RoundedRectangle(cornerRadius: 7))
+                                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(index == selectedPreparationIndex ? .cyan : .clear, lineWidth: 2))
+                                        .onTapGesture { selectedPreparationIndex = index }
                                     HStack(spacing: 3) {
                                         Text(index < importedPhotoNames.count ? importedPhotoNames[index] : "CONTEXT")
                                             .font(.caption2).lineLimit(1)
@@ -2073,10 +2079,23 @@ struct TrainingView: View {
             }
         }
         .sheet(item: $extractionRequest) { request in
-            MVDImageExtractionSheet(images: preparationImages) { results in
-                    extractedImagesByLayer[request.layer] = results
-                hvkLayer = request.layer
-                hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
+            if preparationImages.indices.contains(request.sourceIndex) {
+                // SearchScreen's validated extractor is the single source of
+                // truth for training too. It includes MobileSAM and Vision
+                // fallback, with the same tap-coordinate conversion.
+                VisionExtractionView(image: preparationImages[request.sourceIndex], onAccept: { extracted in
+                    var layerResults = extractedImagesByLayer[request.layer] ?? []
+                    layerResults.removeAll { $0.sourceIndex == request.sourceIndex }
+                    layerResults.append(MVDExtractedTrainingImage(sourceIndex: request.sourceIndex, image: extracted))
+                    extractedImagesByLayer[request.layer] = layerResults
+                    hvkLayer = request.layer
+                    hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
+                    extractionRequest = nil
+                }, onCancel: {
+                    extractionRequest = nil
+                })
+            } else {
+                Text("SOURCE IMAGE NO LONGER AVAILABLE").padding()
             }
         }
     }
