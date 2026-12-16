@@ -896,6 +896,11 @@ private struct MVDLayerExtractionRequest: Identifiable {
     let sourceIndex: Int
 }
 
+private enum MVDExtractionPromptMode: Hashable {
+    case include
+    case exclude
+}
+
 private enum MOCIssueSender {
     private static let hubURL = URL(string: "https://aeronexares.tail027590.ts.net")!
 
@@ -2107,6 +2112,9 @@ private struct VisionExtractionView: View {
     let onCancel: () -> Void
     private var visionImage: UIImage { image.normalizedForVision() }
     @State private var selectedPoint: CGPoint?
+    @State private var positivePoints: [CGPoint] = []
+    @State private var negativePoints: [CGPoint] = []
+    @State private var promptMode: MVDExtractionPromptMode = .include
     @State private var isProcessing = false
     @State private var extractionMessage = "Tap the piece you want to extract"
     @State private var zoomScale: CGFloat = 1
@@ -2169,7 +2177,12 @@ private struct VisionExtractionView: View {
                               let point = normalizedPoint(at: value.location, in: proxy.size) else { return }
                         selectedPoint = point
                         extractionMessage = "Segmenting the tapped piece…"
-                        segment(at: point)
+                        if promptMode == .include {
+                            positivePoints.append(point)
+                        } else {
+                            negativePoints.append(point)
+                        }
+                        segment()
                     }
                 )
                 .simultaneousGesture(
@@ -2195,11 +2208,16 @@ private struct VisionExtractionView: View {
             .navigationTitle("EXTRACTION (VISION)")
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
+                    Picker("PROMPT", selection: $promptMode) {
+                        Text("INCLUDE PART").tag(MVDExtractionPromptMode.include)
+                        Text("EXCLUDE AREA").tag(MVDExtractionPromptMode.exclude)
+                    }
+                    .pickerStyle(.segmented)
                     Text(extractionMessage).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
                     Button {
-                        if let selectedPoint { segment(at: selectedPoint) }
+                        segment()
                     } label: { Label("RETRY EXTRACTION", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.borderedProminent).disabled(isProcessing || selectedPoint == nil)
+                    .buttonStyle(.borderedProminent).disabled(isProcessing || positivePoints.isEmpty)
                 }.padding().background(.black.opacity(0.82))
             }
             .toolbar {
@@ -2208,10 +2226,13 @@ private struct VisionExtractionView: View {
         }
     }
 
-    private func segment(at point: CGPoint) {
+    private func segment() {
         guard !isProcessing else { return }
+        guard !positivePoints.isEmpty else { return }
         isProcessing = true
-        extractionMessage = "Segmenting piece…"
+        extractionMessage = negativePoints.isEmpty
+            ? "Segmenting included part…"
+            : "Refining mask with excluded areas…"
         // Match Android: run MobileSAM on the complete normalized image and
         // convert the normalized tap inside the model, preserving context
         // around the selected part. A local crop can merge the tapped piece
@@ -2220,11 +2241,12 @@ private struct VisionExtractionView: View {
             let promptResult = autoreleasepool {
                 MVDMobileSAM.shared.extract(
                     visionImage,
-                    normalizedPoint: point
+                    positivePoints: positivePoints,
+                    negativePoints: negativePoints
                 )
             }
             let fallbackResult = autoreleasepool {
-                MVDImageExtractor.extract(visionImage, normalizedPoint: point)
+                MVDImageExtractor.extract(visionImage, normalizedPoint: positivePoints.last)
             }
             let extracted = promptResult ?? fallbackResult
             DispatchQueue.main.async {
@@ -2232,7 +2254,7 @@ private struct VisionExtractionView: View {
                 if let extracted {
                     extractionMessage = promptResult == nil
                         ? "Silhouette extracted with Vision fallback"
-                        : "Silhouette extracted from the tapped component"
+                        : (negativePoints.isEmpty ? "Part included" : "Part refined with exclusions")
                     onAccept(extracted)
                 } else {
                     extractionMessage = "Could not segment that point; tap the piece and retry"

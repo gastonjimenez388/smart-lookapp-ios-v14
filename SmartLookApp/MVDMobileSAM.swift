@@ -37,6 +37,14 @@ final class MVDMobileSAM {
     }
 
     func extract(_ image: UIImage, normalizedPoint: CGPoint) -> UIImage? {
+        extract(image, positivePoints: [normalizedPoint], negativePoints: [])
+    }
+
+    /// Interactive promptable extraction. Android keeps the encoder result
+    /// and refines the decoder with positive and negative points. iPad uses
+    /// the same prompt contract, allowing a trainer to include the NLG/roller
+    /// and exclude the surrounding aircraft or seat.
+    func extract(_ image: UIImage, positivePoints: [CGPoint], negativePoints: [CGPoint]) -> UIImage? {
         lock.lock()
         defer { lock.unlock() }
         // Keep the environment retained for the lifetime of both sessions. The
@@ -66,9 +74,8 @@ final class MVDMobileSAM {
             guard let encoderOutputName = encoderOutputNames.first,
                   let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
-            // Match Android exactly for the initial extraction: one positive
-            // point, no synthetic ring and no padded negative prompts.
-            let promptPoints: [CGPoint] = [normalizedPoint]
+            let promptPoints: [CGPoint] = positivePoints + negativePoints
+            guard !positivePoints.isEmpty else { return nil }
             var modelPoints: [Float] = []
             modelPoints.reserveCapacity(promptPoints.count * 2)
             for prompt in promptPoints {
@@ -78,7 +85,11 @@ final class MVDMobileSAM {
                 modelPoints.append(Float(min(max(py, 0), CGFloat(inputSize - 1))))
             }
             let pointCoords = try makeTensor(values: modelPoints, shape: [1, promptPoints.count, 2])
-            let pointLabels = try makeTensor(values: [Float(1)], shape: [1, promptPoints.count])
+            let pointLabels = try makeTensor(
+                values: Array(repeating: Float(1), count: positivePoints.count) +
+                    Array(repeating: Float(0), count: negativePoints.count),
+                shape: [1, promptPoints.count]
+            )
             let maskInput = try makeTensor(
                 values: Array(repeating: 0, count: 256 * 256),
                 shape: [1, 1, 256, 256]
