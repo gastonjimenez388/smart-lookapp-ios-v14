@@ -745,7 +745,9 @@ struct SearchView: View {
         }
         .sheet(isPresented: $showExtractor) {
             if let image = sourceImage {
-                VisionExtractionView(image: image) { cropped in
+                VisionExtractionView(
+                    image: image.normalizedForVision().downsampled(maxDimension: 1024)
+                ) { cropped in
                     extractedImage = cropped
                     imageStatus = "Piece extracted locally; SEARCH is ready"
                     showExtractor = false
@@ -2088,21 +2090,104 @@ struct TrainingView: View {
                 // SearchScreen's validated extractor is the single source of
                 // truth for training too. It includes MobileSAM and Vision
                 // fallback, with the same tap-coordinate conversion.
-                VisionExtractionView(image: preparationImages[request.sourceIndex], onAccept: { extracted in
-                    var layerResults = extractedImagesByLayer[request.layer] ?? []
-                    layerResults.removeAll { $0.sourceIndex == request.sourceIndex }
-                    layerResults.append(MVDExtractedTrainingImage(sourceIndex: request.sourceIndex, image: extracted))
-                    extractedImagesByLayer[request.layer] = layerResults
-                    hvkLayer = request.layer
-                    hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
-                    extractionRequest = nil
-                }, onCancel: {
-                    extractionRequest = nil
-                })
+                VisionExtractionView(
+                    image: preparationImages[request.sourceIndex]
+                        .normalizedForVision()
+                        .downsampled(maxDimension: 1024),
+                    onAccept: { extracted in
+                        var layerResults = extractedImagesByLayer[request.layer] ?? []
+                        layerResults.removeAll { $0.sourceIndex == request.sourceIndex }
+                        layerResults.append(MVDExtractedTrainingImage(sourceIndex: request.sourceIndex, image: extracted))
+                        extractedImagesByLayer[request.layer] = layerResults
+                        hvkLayer = request.layer
+                        hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
+                        extractionRequest = nil
+                    }, onCancel: {
+                        extractionRequest = nil
+                    }
+                )
             } else {
                 Text("SOURCE IMAGE NO LONGER AVAILABLE").padding()
             }
         }
+    }
+}
+
+private struct MVDExtractionCanvas: UIViewRepresentable {
+    let image: UIImage
+    let zoomScale: CGFloat
+    let pan: CGSize
+    var onTapPixel: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> MVDExtractionCanvasView {
+        let view = MVDExtractionCanvasView()
+        view.image = image
+        view.zoomScale = zoomScale
+        view.panOffset = pan
+        view.onTapPixel = onTapPixel
+        return view
+    }
+
+    func updateUIView(_ uiView: MVDExtractionCanvasView, context: Context) {
+        uiView.image = image
+        uiView.zoomScale = zoomScale
+        uiView.panOffset = pan
+        uiView.onTapPixel = onTapPixel
+        uiView.setNeedsDisplay()
+    }
+}
+
+private final class MVDExtractionCanvasView: UIView {
+    var image: UIImage? { didSet { setNeedsDisplay() } }
+    var zoomScale: CGFloat = 1
+    var panOffset: CGSize = .zero
+    var onTapPixel: ((CGPoint) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        clipsToBounds = true
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:))))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func fitRect(imageSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else { return .zero }
+        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let image else { return }
+        let imageSize = CGSize(width: image.cgImage?.width ?? Int(image.size.width * image.scale),
+                               height: image.cgImage?.height ?? Int(image.size.height * image.scale))
+        let base = fitRect(imageSize: imageSize)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let scaled = CGRect(x: center.x + (base.minX - center.x) * zoomScale + panOffset.width,
+                            y: center.y + (base.minY - center.y) * zoomScale + panOffset.height,
+                            width: base.width * zoomScale, height: base.height * zoomScale)
+        image.draw(in: scaled)
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard let image else { return }
+        let imageSize = CGSize(width: image.cgImage?.width ?? Int(image.size.width * image.scale),
+                               height: image.cgImage?.height ?? Int(image.size.height * image.scale))
+        guard imageSize.width > 0, imageSize.height > 0 else { return }
+        let base = fitRect(imageSize: imageSize)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let safeZoom = max(zoomScale, 0.0001)
+        let location = gesture.location(in: self)
+        let unzoomed = CGPoint(x: center.x + (location.x - panOffset.width - center.x) / safeZoom,
+                               y: center.y + (location.y - panOffset.height - center.y) / safeZoom)
+        let localX = unzoomed.x - base.minX
+        let localY = unzoomed.y - base.minY
+        guard localX >= 0, localY >= 0, localX <= base.width, localY <= base.height else { return }
+        onTapPixel?(CGPoint(x: min(max(localX / max(base.width, 1) * imageSize.width, 0), imageSize.width - 1),
+                            y: min(max(localY / max(base.height, 1) * imageSize.height, 0), imageSize.height - 1)))
     }
 }
 
@@ -2112,9 +2197,6 @@ private struct VisionExtractionView: View {
     let onCancel: () -> Void
     private var visionImage: UIImage { image.normalizedForVision() }
     @State private var selectedPoint: CGPoint?
-    @State private var positivePoints: [CGPoint] = []
-    @State private var negativePoints: [CGPoint] = []
-    @State private var promptMode: MVDExtractionPromptMode = .include
     @State private var isProcessing = false
     @State private var extractionMessage = "Tap the piece you want to extract"
     @State private var zoomScale: CGFloat = 1
@@ -2127,12 +2209,22 @@ private struct VisionExtractionView: View {
             GeometryReader { proxy in
                 ZStack {
                     Color.black
-                    Image(uiImage: visionImage)
-                        .resizable()
-                        .scaledToFit()
+                    MVDExtractionCanvas(
+                        image: visionImage,
+                        zoomScale: zoomScale,
+                        pan: panOffset,
+                        onTapPixel: { pixel in
+                            guard !isProcessing,
+                                  let cgImage = visionImage.cgImage,
+                                  cgImage.width > 0, cgImage.height > 0 else { return }
+                            let point = CGPoint(x: min(max(pixel.x / CGFloat(cgImage.width), 0), 1),
+                                                y: min(max(pixel.y / CGFloat(cgImage.height), 0), 1))
+                            selectedPoint = point
+                            extractionMessage = "Segmenting the tapped piece…"
+                            segment(at: point)
+                        }
+                    )
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect(zoomScale)
-                        .offset(panOffset)
                     if let selectedPoint {
                         let baseRect = displayedImageRect(in: proxy.size)
                         let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -2172,20 +2264,6 @@ private struct VisionExtractionView: View {
                         }
                 )
                 .simultaneousGesture(
-                    SpatialTapGesture().onEnded { value in
-                        guard !isProcessing,
-                              let point = normalizedPoint(at: value.location, in: proxy.size) else { return }
-                        selectedPoint = point
-                        extractionMessage = "Segmenting the tapped piece…"
-                        if promptMode == .include {
-                            positivePoints.append(point)
-                        } else {
-                            negativePoints.append(point)
-                        }
-                        segment()
-                    }
-                )
-                .simultaneousGesture(
                     MagnificationGesture()
                         .onChanged { value in
                             guard !isProcessing else { return }
@@ -2208,16 +2286,11 @@ private struct VisionExtractionView: View {
             .navigationTitle("EXTRACTION (VISION)")
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    Picker("PROMPT", selection: $promptMode) {
-                        Text("INCLUDE PART").tag(MVDExtractionPromptMode.include)
-                        Text("EXCLUDE AREA").tag(MVDExtractionPromptMode.exclude)
-                    }
-                    .pickerStyle(.segmented)
                     Text(extractionMessage).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
                     Button {
-                        segment()
+                        if let selectedPoint { segment(at: selectedPoint) }
                     } label: { Label("RETRY EXTRACTION", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.borderedProminent).disabled(isProcessing || positivePoints.isEmpty)
+                    .buttonStyle(.borderedProminent).disabled(isProcessing || selectedPoint == nil)
                 }.padding().background(.black.opacity(0.82))
             }
             .toolbar {
@@ -2226,35 +2299,27 @@ private struct VisionExtractionView: View {
         }
     }
 
-    private func segment() {
+    private func segment(at point: CGPoint) {
         guard !isProcessing else { return }
-        guard !positivePoints.isEmpty else { return }
         isProcessing = true
-        extractionMessage = negativePoints.isEmpty
-            ? "Segmenting included part…"
-            : "Refining mask with excluded areas…"
-        // Match Android: run MobileSAM on the complete normalized image and
-        // convert the normalized tap inside the model, preserving context
-        // around the selected part. A local crop can merge the tapped piece
-        // with adjacent foreground components.
+        extractionMessage = "Segmenting piece…"
         DispatchQueue.global(qos: .userInitiated).async {
             let promptResult = autoreleasepool {
-                MVDMobileSAM.shared.extract(
-                    visionImage,
-                    positivePoints: positivePoints,
-                    negativePoints: negativePoints
-                )
+                MVDMobileSAM.shared.extract(visionImage, normalizedPoint: point)
             }
-            let fallbackResult = autoreleasepool {
-                MVDImageExtractor.extract(visionImage, normalizedPoint: positivePoints.last)
+            let extracted: UIImage?
+            let usedVisionFallback: Bool
+            if let promptResult {
+                extracted = promptResult
+                usedVisionFallback = false
+            } else {
+                extracted = autoreleasepool { MVDImageExtractor.extract(visionImage, normalizedPoint: point) }
+                usedVisionFallback = true
             }
-            let extracted = promptResult ?? fallbackResult
             DispatchQueue.main.async {
                 isProcessing = false
                 if let extracted {
-                    extractionMessage = promptResult == nil
-                        ? "Silhouette extracted with Vision fallback"
-                        : (negativePoints.isEmpty ? "Part included" : "Part refined with exclusions")
+                    extractionMessage = usedVisionFallback ? "Silhouette extracted with Vision fallback" : "Silhouette extracted from the tapped component"
                     onAccept(extracted)
                 } else {
                     extractionMessage = "Could not segment that point; tap the piece and retry"

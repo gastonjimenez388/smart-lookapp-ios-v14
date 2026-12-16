@@ -1,6 +1,38 @@
 import Foundation
 import UIKit
 import CoreGraphics
+import onnxruntime_objc
+
+private enum MVDTopLeftRaster {
+    static let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue
+        | CGImageAlphaInfo.premultipliedLast.rawValue
+
+    static func pixels(_ image: CGImage) -> [UInt8]? {
+        guard let context = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: image.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: bitmapInfo
+        ), let data = context.data else { return nil }
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pointer = data.assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: pointer, count: image.width * image.height * 4))
+    }
+
+    static func image(_ pixels: [UInt8], width: Int, height: Int) -> CGImage? {
+        guard width > 0, height > 0, pixels.count == width * height * 4,
+              let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo), provider: provider,
+                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+}
 
 /// MobileSAM promptable segmenter. This is the iOS counterpart of Android's
 /// SmartSegmentEngine: one positive tap is sent to the encoder/decoder pair,
@@ -269,21 +301,7 @@ final class MVDMobileSAM {
         // Core Graphics cannot introduce a second vertical transform. The
         // source was already rendered to `.up`, so the crop must also be `.up`;
         // applying the original EXIF orientation again would rotate it twice.
-        guard let provider = CGDataProvider(data: NSData(bytes: output,
-                                                         length: output.count) as CFData),
-              let result = CGImage(
-                width: outputWidth,
-                height: outputHeight,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: outputWidth * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: false,
-                intent: .defaultIntent
-              ) else { return nil }
+        guard let result = MVDTopLeftRaster.image(output, width: outputWidth, height: outputHeight) else { return nil }
         return UIImage(cgImage: result, scale: 1, orientation: .up)
     }
 
@@ -299,19 +317,7 @@ final class MVDMobileSAM {
     }
 
     private func rgbaBitmap(_ image: CGImage, width: Int, height: Int) -> [UInt8]? {
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: (CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
-        ), let data = context.data else { return nil }
-        context.setBlendMode(CGBlendMode.copy)
-        context.interpolationQuality = CGInterpolationQuality.none
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let pointer = data.assumingMemoryBound(to: UInt8.self)
-        return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
+        guard image.width == width, image.height == height else { return nil }
+        return MVDTopLeftRaster.pixels(image)
     }
 }
