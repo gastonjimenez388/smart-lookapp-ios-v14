@@ -3,6 +3,10 @@ import UIKit
 import CoreGraphics
 import onnxruntime_objc
 
+/// One explicit RGBA boundary shared by encoder input and extracted output.
+/// Raw bitmap contexts are not UIKit view contexts, so applying an extra CTM
+/// flip here mirrors the tensor while leaving the UIKit touch coordinates
+/// unchanged. The centre survives that error; every off-centre point does not.
 private enum MVDTopLeftRaster {
     static let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue
         | CGImageAlphaInfo.premultipliedLast.rawValue
@@ -21,16 +25,151 @@ private enum MVDTopLeftRaster {
         context.interpolationQuality = .none
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         let pointer = data.assumingMemoryBound(to: UInt8.self)
-        return Array(UnsafeBufferPointer(start: pointer, count: image.width * image.height * 4))
+        return Array(UnsafeBufferPointer(
+            start: pointer,
+            count: image.width * image.height * 4
+        ))
     }
 
     static func image(_ pixels: [UInt8], width: Int, height: Int) -> CGImage? {
-        guard width > 0, height > 0, pixels.count == width * height * 4,
+        guard width > 0, height > 0,
+              pixels.count == width * height * 4,
               let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo), provider: provider,
-                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+}
+
+private enum MVDMaskSelection {
+    /// Choose a decoder proposal that contains the tapped area. A single
+    /// decoder pixel is too brittle for thin parts (for example a red strap),
+    /// because the screen tap can land on an anti-aliased edge after the
+    /// image has been letterboxed and resized to the model canvas.
+    static func candidate(
+        values: [Float],
+        scores: [Float],
+        width: Int,
+        height: Int,
+        count: Int,
+        point: CGPoint,
+        threshold: Float
+    ) -> Int? {
+        guard width > 0, height > 0, count > 0,
+              values.count >= count * width * height,
+              point.x.isFinite, point.y.isFinite else { return nil }
+
+        let centerX = min(max(Int(point.x.rounded()), 0), width - 1)
+        let centerY = min(max(Int(point.y.rounded()), 0), height - 1)
+        // Eight pixels at a 1024px model resolution is small enough to avoid
+        // jumping to a neighboring component, while covering a normal finger
+        // tap and mask-boundary quantization.
+        let radius = max(3, min(12, Int((CGFloat(min(width, height)) * 0.008).rounded())))
+        let planeSize = width * height
+
+        var best: (index: Int, iou: Float, hits: Int, peak: Float)?
+        for candidate in 0..<count {
+            let start = candidate * planeSize
+            var hits = 0
+            var peak = -Float.greatestFiniteMagnitude
+            let minY = max(0, centerY - radius)
+            let maxY = min(height - 1, centerY + radius)
+            let minX = max(0, centerX - radius)
+            let maxX = min(width - 1, centerX + radius)
+            for y in minY...maxY {
+                for x in minX...maxX {
+                    if hypot(CGFloat(x - centerX), CGFloat(y - centerY)) > CGFloat(radius) { continue }
+                    let value = values[start + y * width + x]
+                    peak = max(peak, value)
+                    if value > threshold { hits += 1 }
+                }
+            }
+            guard hits > 0 else { continue }
+            let iou = candidate < scores.count && scores[candidate].isFinite
+                ? scores[candidate]
+                : -Float.greatestFiniteMagnitude
+
+            if let current = best {
+                let hasComparableIoU = iou.isFinite && current.iou.isFinite
+                let shouldReplace: Bool
+                if hasComparableIoU && abs(iou - current.iou) > 0.02 {
+                    shouldReplace = iou > current.iou
+                } else if hits != current.hits {
+                    shouldReplace = hits > current.hits
+                } else {
+                    shouldReplace = peak > current.peak
+                }
+                if shouldReplace { best = (candidate, iou, hits, peak) }
+            } else {
+                best = (candidate, iou, hits, peak)
+            }
+        }
+        return best?.index
+    }
+
+    /// Isolate the foreground island containing the positive tap. This is
+    /// performed after decoder-proposal selection so a broad mask cannot
+    /// return adjacent mechanical parts that were not touched.
+    static func component(
+        values: [Float],
+        width: Int,
+        height: Int,
+        point: CGPoint,
+        threshold: Float
+    ) -> [Float]? {
+        guard width > 0, height > 0, values.count == width * height,
+              point.x.isFinite, point.y.isFinite else { return nil }
+
+        let centerX = min(max(Int(point.x.rounded()), 0), width - 1)
+        let centerY = min(max(Int(point.y.rounded()), 0), height - 1)
+        let radius = max(2, min(12, Int((CGFloat(min(width, height)) * 0.008).rounded())))
+        var seed: Int?
+        var nearestDistance = CGFloat.greatestFiniteMagnitude
+        for y in max(0, centerY - radius)...min(height - 1, centerY + radius) {
+            for x in max(0, centerX - radius)...min(width - 1, centerX + radius) {
+                guard values[y * width + x] > threshold else { continue }
+                let distance = hypot(CGFloat(x - centerX), CGFloat(y - centerY))
+                guard distance <= CGFloat(radius), distance < nearestDistance else { continue }
+                nearestDistance = distance
+                seed = y * width + x
+            }
+        }
+        guard let seed else { return nil }
+
+        var result = [Float](repeating: 0, count: values.count)
+        var queue = [Int32(seed)]
+        result[seed] = 1
+        var head = 0
+        while head < queue.count {
+            let index = Int(queue[head])
+            head += 1
+            let x = index % width
+            let y = index / width
+
+            for dy in -1...1 {
+                for dx in -1...1 where dx != 0 || dy != 0 {
+                    let nx = x + dx
+                    let ny = y + dy
+                    guard nx >= 0, nx < width, ny >= 0, ny < height else { continue }
+                    let next = ny * width + nx
+                    if result[next] == 0, values[next] > threshold {
+                        result[next] = 1
+                        queue.append(Int32(next))
+                    }
+                }
+            }
+        }
+        return result
     }
 }
 
@@ -69,14 +208,6 @@ final class MVDMobileSAM {
     }
 
     func extract(_ image: UIImage, normalizedPoint: CGPoint) -> UIImage? {
-        extract(image, positivePoints: [normalizedPoint], negativePoints: [])
-    }
-
-    /// Interactive promptable extraction. Android keeps the encoder result
-    /// and refines the decoder with positive and negative points. iPad uses
-    /// the same prompt contract, allowing a trainer to include the NLG/roller
-    /// and exclude the surrounding aircraft or seat.
-    func extract(_ image: UIImage, positivePoints: [CGPoint], negativePoints: [CGPoint]) -> UIImage? {
         lock.lock()
         defer { lock.unlock() }
         // Keep the environment retained for the lifetime of both sessions. The
@@ -106,21 +237,25 @@ final class MVDMobileSAM {
             guard let encoderOutputName = encoderOutputNames.first,
                   let embedding = encoderOutputs[encoderOutputName] else { return nil }
 
-            let promptPoints: [CGPoint] = positivePoints + negativePoints
-            guard !positivePoints.isEmpty else { return nil }
-            var modelPoints: [Float] = []
-            modelPoints.reserveCapacity(promptPoints.count * 2)
-            for prompt in promptPoints {
-                let px = prompt.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX)
-                let py = prompt.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY)
-                modelPoints.append(Float(min(max(px, 0), CGFloat(inputSize - 1))))
-                modelPoints.append(Float(min(max(py, 0), CGFloat(inputSize - 1))))
-            }
-            let pointCoords = try makeTensor(values: modelPoints, shape: [1, promptPoints.count, 2])
+            let modelX = min(max(normalizedPoint.x * CGFloat(sourceCGImage.width) * prep.scale + CGFloat(prep.offsetX), 0), CGFloat(inputSize - 1))
+            let modelY = min(max(normalizedPoint.y * CGFloat(sourceCGImage.height) * prep.scale + CGFloat(prep.offsetY), 0), CGFloat(inputSize - 1))
+            print(
+                "EXTRACTION_MODEL source=(\(sourceCGImage.width)x\(sourceCGImage.height)) " +
+                "tap=(\(String(format: "%.1f", normalizedPoint.x * CGFloat(sourceCGImage.width))),\(String(format: "%.1f", normalizedPoint.y * CGFloat(sourceCGImage.height)))) " +
+                "model=(\(String(format: "%.1f", modelX)),\(String(format: "%.1f", modelY)))"
+            )
+
+
+            // Keep the iOS prompt identical to Android: one positive point.
+            // A synthetic negative ring can land on the same component or on
+            // a neighboring part and force MobileSAM to reject the real tap.
+            let pointCoords = try makeTensor(
+                values: [Float(modelX), Float(modelY)],
+                shape: [1, 1, 2]
+            )
             let pointLabels = try makeTensor(
-                values: Array(repeating: Float(1), count: positivePoints.count) +
-                    Array(repeating: Float(0), count: negativePoints.count),
-                shape: [1, promptPoints.count]
+                values: [1],
+                shape: [1, 1]
             )
             let maskInput = try makeTensor(
                 values: Array(repeating: 0, count: 256 * 256),
@@ -148,8 +283,10 @@ final class MVDMobileSAM {
                 outputNames: Set(decoderOutputNames),
                 runOptions: nil
             )
-            // Android consumes result.get(0) as the mask and result.get(1) as
-            // IoU. Keep the same first-output selection for this one-tap path.
+            // Match Android v12.4 exactly: OrtSession.Result.get(0) is the
+            // mask tensor used for both the preview and the extracted piece.
+            // ORT's outputNames preserves the graph-output order represented
+            // by Result.get(index), so consume its first entry here as well.
             guard let maskOutputName = decoderOutputNames.first,
                   let maskValue = decoderOutputs[maskOutputName] else { return nil }
             let maskData = try maskValue.tensorData()
@@ -167,10 +304,9 @@ final class MVDMobileSAM {
             ))
             let planeSize = maskWidth * maskHeight
             guard allMaskValues.count >= planeSize else { return nil }
-            // Android consumes result.get(0) directly. The validated iOS
-            // V12.7 extractor used the first mask plane as well. Do not pick
-            // another proposal by tap score because that can select the
-            // surrounding aircraft instead of the requested NLG assembly.
+            // Android reads y * maskWidth + x directly from result.get(0),
+            // which is the first mask plane. Do not substitute a different
+            // proposal by IoU and do not post-filter connected components.
             let maskValues = Array(allMaskValues[0..<planeSize])
             return render(
                 maskValues: maskValues,
@@ -243,9 +379,10 @@ final class MVDMobileSAM {
         guard !maskValues.isEmpty, let sourcePixels = rgbaBitmap(source, width: width, height: height) else { return nil }
         guard maskValues.count >= maskWidth * maskHeight else { return nil }
 
-        // Keep the complete foreground mask. This is the behavior validated
-        // in V12.7 and is important for assemblies such as NLG, where the
-        // strut, wheel and nearby connected pieces form one reference.
+        // Keep the selected decoder proposal intact. MobileSAM can represent a
+        // mechanical assembly as several disconnected foreground islands; a
+        // nearest-component filter would keep only one wheel/roller and throw
+        // away the rest of the requested NLG assembly.
         let selected = maskValues.map { $0 > threshold }
         var minX = maskWidth
         var minY = maskHeight
@@ -272,6 +409,12 @@ final class MVDMobileSAM {
 
         let (left, top) = maskToSource(minX, minY)
         let (right, bottom) = maskToSource(maxX, maxY)
+        print(
+            "EXTRACTION_MASK mask=(\(maskWidth)x\(maskHeight)) " +
+            "sourceBounds=(\(left),\(top))-(\(right),\(bottom))"
+        )
+        // The mask bounds are inclusive. Keeping the final pixel avoids
+        // trimming the selected part at its right/bottom edge.
         let outputWidth = min(width - left, max(1, right - left + 1))
         let outputHeight = min(height - top, max(1, bottom - top + 1))
         var output = Array(repeating: UInt8(0), count: outputWidth * outputHeight * 4)
@@ -296,12 +439,13 @@ final class MVDMobileSAM {
                 }
             }
         }
-        // `output` is laid out row 0 first, matching the top-left pixel order
-        // used by `rgbaBitmap`. Build the CGImage directly from that buffer so
-        // Core Graphics cannot introduce a second vertical transform. The
-        // source was already rendered to `.up`, so the crop must also be `.up`;
-        // applying the original EXIF orientation again would rotate it twice.
-        guard let result = MVDTopLeftRaster.image(output, width: outputWidth, height: outputHeight) else { return nil }
+        // Rebuild from the exact same row-major contract used by the tensor.
+        // No second row reversal and no EXIF orientation reapplication.
+        guard let result = MVDTopLeftRaster.image(
+            output,
+            width: outputWidth,
+            height: outputHeight
+        ) else { return nil }
         return UIImage(cgImage: result, scale: 1, orientation: .up)
     }
 
@@ -316,8 +460,22 @@ final class MVDMobileSAM {
         )
     }
 
+    /// Copy an ONNX tensor while its runtime-owned buffer is still valid.
+    private func floatValues(_ value: ORTValue) throws -> [Float] {
+        let data = try value.tensorData()
+        guard data.length % MemoryLayout<Float>.size == 0 else { return [] }
+        var result = [Float](repeating: 0, count: data.length / MemoryLayout<Float>.size)
+        result.withUnsafeMutableBytes { bytes in
+            if let destination = bytes.baseAddress {
+                data.getBytes(destination, length: bytes.count)
+            }
+        }
+        return result
+    }
+
     private func rgbaBitmap(_ image: CGImage, width: Int, height: Int) -> [UInt8]? {
-        guard image.width == width, image.height == height else { return nil }
+        guard width == image.width, height == image.height else { return nil }
         return MVDTopLeftRaster.pixels(image)
     }
 }
+

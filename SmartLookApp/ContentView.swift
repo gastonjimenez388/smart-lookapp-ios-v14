@@ -898,11 +898,6 @@ private struct MVDLayerExtractionRequest: Identifiable {
     let sourceIndex: Int
 }
 
-private enum MVDExtractionPromptMode: Hashable {
-    case include
-    case exclude
-}
-
 private enum MOCIssueSender {
     private static let hubURL = URL(string: "https://aeronexares.tail027590.ts.net")!
 
@@ -2146,6 +2141,7 @@ private final class MVDExtractionCanvasView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        isUserInteractionEnabled = true
         clipsToBounds = true
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:))))
     }
@@ -2153,41 +2149,57 @@ private final class MVDExtractionCanvasView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private func fitRect(imageSize: CGSize) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else { return .zero }
+        guard imageSize.width > 0, imageSize.height > 0,
+              bounds.width > 0, bounds.height > 0 else { return .zero }
         let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
         let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        return CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-                      width: size.width, height: size.height)
+        return CGRect(
+            x: (bounds.width - size.width) / 2,
+            y: (bounds.height - size.height) / 2,
+            width: size.width,
+            height: size.height
+        )
     }
 
     override func draw(_ rect: CGRect) {
         guard let image else { return }
-        let imageSize = CGSize(width: image.cgImage?.width ?? Int(image.size.width * image.scale),
-                               height: image.cgImage?.height ?? Int(image.size.height * image.scale))
+        let imageSize = CGSize(
+            width: image.cgImage?.width ?? Int(image.size.width * image.scale),
+            height: image.cgImage?.height ?? Int(image.size.height * image.scale)
+        )
         let base = fitRect(imageSize: imageSize)
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let scaled = CGRect(x: center.x + (base.minX - center.x) * zoomScale + panOffset.width,
-                            y: center.y + (base.minY - center.y) * zoomScale + panOffset.height,
-                            width: base.width * zoomScale, height: base.height * zoomScale)
+        let scaled = CGRect(
+            x: center.x + (base.minX - center.x) * zoomScale + panOffset.width,
+            y: center.y + (base.minY - center.y) * zoomScale + panOffset.height,
+            width: base.width * zoomScale,
+            height: base.height * zoomScale
+        )
         image.draw(in: scaled)
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard let image else { return }
-        let imageSize = CGSize(width: image.cgImage?.width ?? Int(image.size.width * image.scale),
-                               height: image.cgImage?.height ?? Int(image.size.height * image.scale))
+        let imageSize = CGSize(
+            width: image.cgImage?.width ?? Int(image.size.width * image.scale),
+            height: image.cgImage?.height ?? Int(image.size.height * image.scale)
+        )
         guard imageSize.width > 0, imageSize.height > 0 else { return }
         let base = fitRect(imageSize: imageSize)
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let safeZoom = max(zoomScale, 0.0001)
         let location = gesture.location(in: self)
-        let unzoomed = CGPoint(x: center.x + (location.x - panOffset.width - center.x) / safeZoom,
-                               y: center.y + (location.y - panOffset.height - center.y) / safeZoom)
+        let unzoomed = CGPoint(
+            x: center.x + (location.x - panOffset.width - center.x) / safeZoom,
+            y: center.y + (location.y - panOffset.height - center.y) / safeZoom
+        )
         let localX = unzoomed.x - base.minX
         let localY = unzoomed.y - base.minY
         guard localX >= 0, localY >= 0, localX <= base.width, localY <= base.height else { return }
-        onTapPixel?(CGPoint(x: min(max(localX / max(base.width, 1) * imageSize.width, 0), imageSize.width - 1),
-                            y: min(max(localY / max(base.height, 1) * imageSize.height, 0), imageSize.height - 1)))
+        onTapPixel?(CGPoint(
+            x: min(max(localX / max(base.width, 1) * imageSize.width, 0), imageSize.width - 1),
+            y: min(max(localY / max(base.height, 1) * imageSize.height, 0), imageSize.height - 1)
+        ))
     }
 }
 
@@ -2209,6 +2221,11 @@ private struct VisionExtractionView: View {
             GeometryReader { proxy in
                 ZStack {
                     Color.black
+                    // Use the pixel-accurate UIKit canvas for both drawing
+                    // and hit-testing. SwiftUI's gesture location belongs to
+                    // the whole container, while the image itself is
+                    // letterboxed by scaledToFit; that made off-centre taps
+                    // resolve to the wrong source pixel.
                     MVDExtractionCanvas(
                         image: visionImage,
                         zoomScale: zoomScale,
@@ -2216,15 +2233,18 @@ private struct VisionExtractionView: View {
                         onTapPixel: { pixel in
                             guard !isProcessing,
                                   let cgImage = visionImage.cgImage,
-                                  cgImage.width > 0, cgImage.height > 0 else { return }
-                            let point = CGPoint(x: min(max(pixel.x / CGFloat(cgImage.width), 0), 1),
-                                                y: min(max(pixel.y / CGFloat(cgImage.height), 0), 1))
+                                  cgImage.width > 0,
+                                  cgImage.height > 0 else { return }
+                            let point = CGPoint(
+                                x: min(max(pixel.x / CGFloat(cgImage.width), 0), 1),
+                                y: min(max(pixel.y / CGFloat(cgImage.height), 0), 1)
+                            )
                             selectedPoint = point
                             extractionMessage = "Segmenting the tapped piece…"
                             segment(at: point)
                         }
                     )
-                        .frame(width: proxy.size.width, height: proxy.size.height)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                     if let selectedPoint {
                         let baseRect = displayedImageRect(in: proxy.size)
                         let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -2303,23 +2323,44 @@ private struct VisionExtractionView: View {
         guard !isProcessing else { return }
         isProcessing = true
         extractionMessage = "Segmenting piece…"
+        print(
+            "EXTRACTION_TAP normalized=(\(String(format: "%.4f", point.x)),\(String(format: "%.4f", point.y))) " +
+            "zoom=\(String(format: "%.2f", zoomScale)) " +
+            "pan=(\(String(format: "%.1f", panOffset.width)),\(String(format: "%.1f", panOffset.height)))"
+        )
+        // Run MobileSAM against the complete normalized image. Cropping a
+        // 52%-sized window around the tap made edge selections ambiguous: a
+        // part could be clipped by that temporary window and the model then
+        // had no context to distinguish it from a neighboring part. Passing
+        // the original image keeps the tap in the same coordinate system from
+        // the screen all the way through the model and final crop.
         DispatchQueue.global(qos: .userInitiated).async {
             let promptResult = autoreleasepool {
-                MVDMobileSAM.shared.extract(visionImage, normalizedPoint: point)
+                MVDImageExtractor.extractTouchWindowWithMobileSAM(
+                    visionImage,
+                    normalizedPoint: point
+                )
             }
+            // Vision is an expensive fallback. Do not run it after MobileSAM
+            // already succeeded; doing both passes for every tap retained two
+            // large masks and could make a second attempt terminate the app.
             let extracted: UIImage?
             let usedVisionFallback: Bool
             if let promptResult {
                 extracted = promptResult
                 usedVisionFallback = false
             } else {
-                extracted = autoreleasepool { MVDImageExtractor.extract(visionImage, normalizedPoint: point) }
+                extracted = autoreleasepool {
+                    MVDImageExtractor.extract(visionImage, normalizedPoint: point)
+                }
                 usedVisionFallback = true
             }
             DispatchQueue.main.async {
                 isProcessing = false
                 if let extracted {
-                    extractionMessage = usedVisionFallback ? "Silhouette extracted with Vision fallback" : "Silhouette extracted from the tapped component"
+                    extractionMessage = usedVisionFallback
+                        ? "Silhouette extracted with Vision fallback"
+                        : "Silhouette extracted from the tapped component"
                     onAccept(extracted)
                 } else {
                     extractionMessage = "Could not segment that point; tap the piece and retry"
