@@ -295,10 +295,10 @@ final class MVDMobileSAM {
             bitsPerComponent: 8,
             bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+            bitmapInfo: (CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
         ), let data = context.data else { return nil }
-        context.setBlendMode(.copy)
-        context.interpolationQuality = .none
+        context.setBlendMode(CGBlendMode.copy)
+        context.interpolationQuality = CGInterpolationQuality.none
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pointer = data.assumingMemoryBound(to: UInt8.self)
         return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
