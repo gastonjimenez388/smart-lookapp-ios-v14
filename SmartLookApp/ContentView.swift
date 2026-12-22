@@ -514,48 +514,7 @@ struct SearchView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text("IMAGE SEARCH").sectionTitle()
-                Group {
-                    if let sourceImage {
-                        HStack(alignment: .top, spacing: 10) {
-                            MVDImagePreview(title: "ORIGINAL", image: sourceImage)
-                            if let extractedImage {
-                                MVDImagePreview(title: "EXTRACTED PIECE", image: extractedImage)
-                            } else {
-                                VStack(spacing: 8) {
-                                    Text("EXTRACTED PIECE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .fill(Color.black.opacity(0.55))
-                                        .overlay(Text("USE VISION EXTRACTOR").font(.caption).foregroundStyle(.secondary))
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 300)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 320)
-                    } else {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(Color.black.opacity(0.55))
-                            .frame(maxWidth: .infinity, minHeight: 320)
-                            .overlay(Text("PHOTO PREVIEW\nCAMERA OR PHOTO LIBRARY").multilineTextAlignment(.center).foregroundStyle(.secondary))
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.blue.opacity(0.65), lineWidth: 1))
-                HStack {
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button { showCamera = true } label: { Label("CAMERA", systemImage: "camera") }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 1, matching: .images) {
-                        Label("PHOTO LIBRARY", systemImage: "photo.on.rectangle")
-                    }.buttonStyle(.bordered)
-                    Button { showAppLibrary = true } label: {
-                        Label("APP LIBRARY", systemImage: "folder")
-                    }.buttonStyle(.bordered)
-                    if sourceImage != nil {
-                        Button("EXTRACT (VISION)") { showExtractor = true }.buttonStyle(.borderedProminent)
-                    }
-                }
-                Text(imageStatus).font(.caption).foregroundStyle(.green)
+                imageSearchSection
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Menu {
@@ -748,12 +707,13 @@ struct SearchView: View {
                 VisionExtractionView(
                     image: image.normalizedForVision().downsampled(maxDimension: 1024)
                 ) { cropped in
-                    // Match the v12.7 extraction flow: a new extraction starts
-                    // a fresh query while retaining the source/context image.
-                    resetSearchResultsPreservingImages()
+                    // Start a fresh query while retaining the source/context image.
+                    results = []
+                    resultShown = false
+                    resultIndex = 0
+                    searchStatus = ""
                     extractedImage = cropped
                     imageStatus = "Piece extracted locally; SEARCH is ready"
-                    persistLastSearch()
                     showExtractor = false
                 } onCancel: { showExtractor = false }
             }
@@ -783,6 +743,53 @@ struct SearchView: View {
         resultIndex = 0
         searchStatus = ""
         imageStatus = "No image selected"
+    }
+
+    private var imageSearchSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("IMAGE SEARCH").sectionTitle()
+            Group {
+                if let sourceImage {
+                    HStack(alignment: .top, spacing: 10) {
+                        MVDImagePreview(title: "ORIGINAL", image: sourceImage)
+                        if let extractedImage {
+                            MVDImagePreview(title: "EXTRACTED PIECE", image: extractedImage)
+                        } else {
+                            VStack(spacing: 8) {
+                                Text("EXTRACTED PIECE").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(Color.black.opacity(0.55))
+                                    .overlay(Text("USE VISION EXTRACTOR").font(.caption).foregroundStyle(.secondary))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 320)
+                } else {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color.black.opacity(0.55))
+                        .frame(maxWidth: .infinity, minHeight: 320)
+                        .overlay(Text("PHOTO PREVIEW\nCAMERA OR PHOTO LIBRARY").multilineTextAlignment(.center).foregroundStyle(.secondary))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.blue.opacity(0.65), lineWidth: 1))
+            HStack {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { showCamera = true } label: { Label("CAMERA", systemImage: "camera") }
+                        .buttonStyle(.borderedProminent)
+                }
+                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 1, matching: .images) {
+                    Label("PHOTO LIBRARY", systemImage: "photo.on.rectangle")
+                }.buttonStyle(.bordered)
+                Button { showAppLibrary = true } label: {
+                    Label("APP LIBRARY", systemImage: "folder")
+                }.buttonStyle(.bordered)
+                if sourceImage != nil {
+                    Button("EXTRACT (VISION)") { showExtractor = true }.buttonStyle(.borderedProminent)
+                }
+            }
+            Text(imageStatus).font(.caption).foregroundStyle(.green)
+        }
     }
 
     @ViewBuilder
