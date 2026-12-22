@@ -1889,7 +1889,11 @@ struct TrainingView: View {
             } else {
                 Button(layer.rawValue) {
                     hvkLayer = layer
-                    saveV14Training()
+                    if layer == .LE {
+                        openExtraction(for: .LE)
+                    } else {
+                        saveV14Training()
+                    }
                 }
                 .font(.headline.weight(.bold))
                 .buttonStyle(.plain)
@@ -1898,10 +1902,10 @@ struct TrainingView: View {
                 .font(.caption2.weight(.bold))
                 .foregroundStyle((hvkLayerStates[layer.rawValue] == "READY") ? .green : .secondary)
             if layer != .SE {
-                Button("AI EXTRACT") { openExtraction(for: layer) }
+                Button(layer == .LE ? "BOX EXTRACT" : "AI EXTRACT") { openExtraction(for: layer) }
                     .font(.caption2.weight(.bold))
                     .buttonStyle(.borderedProminent)
-                    .tint(.purple)
+                    .tint(layer == .LE ? .cyan : .purple)
             } else {
                 Text("GENERATED FROM METADATA")
                     .font(.caption2.weight(.bold))
@@ -2082,29 +2086,46 @@ struct TrainingView: View {
         }
         .sheet(item: $extractionRequest) { request in
             if preparationImages.indices.contains(request.sourceIndex) {
-                // SearchScreen's validated extractor is the single source of
-                // truth for training too. It includes MobileSAM and Vision
-                // fallback, with the same tap-coordinate conversion.
-                VisionExtractionView(
-                    image: preparationImages[request.sourceIndex]
-                        .normalizedForVision()
-                        .downsampled(maxDimension: 1024),
-                    onAccept: { extracted in
-                        var layerResults = extractedImagesByLayer[request.layer] ?? []
-                        layerResults.removeAll { $0.sourceIndex == request.sourceIndex }
-                        layerResults.append(MVDExtractedTrainingImage(sourceIndex: request.sourceIndex, image: extracted))
-                        extractedImagesByLayer[request.layer] = layerResults
-                        hvkLayer = request.layer
-                        hvkStatus = "\(request.layer.rawValue) EXTRACTION READY — TAP \(request.layer.rawValue) TO CREATE EMBEDDING"
-                        extractionRequest = nil
-                    }, onCancel: {
-                        extractionRequest = nil
-                    }
-                )
+                if request.layer == .LE {
+                    // LE assemblies need a rectangular crop that can retain
+                    // adjacent parts such as the wheel, strut and doors.
+                    MVDLERectangleExtractionView(
+                        image: preparationImages[request.sourceIndex],
+                        onAccept: { extracted in
+                            acceptTrainingExtraction(extracted, request: request)
+                        },
+                        onCancel: { extractionRequest = nil }
+                    )
+                } else {
+                    // CE and PE keep the validated MobileSAM/Vision silhouette
+                    // extractor used by Search.
+                    VisionExtractionView(
+                        image: preparationImages[request.sourceIndex]
+                            .normalizedForVision()
+                            .downsampled(maxDimension: 1024),
+                        onAccept: { extracted in
+                            acceptTrainingExtraction(extracted, request: request)
+                        }, onCancel: {
+                            extractionRequest = nil
+                        }
+                    )
+                }
             } else {
                 Text("SOURCE IMAGE NO LONGER AVAILABLE").padding()
             }
         }
+    }
+
+    private func acceptTrainingExtraction(_ image: UIImage, request: MVDLayerExtractionRequest) {
+        var layerResults = extractedImagesByLayer[request.layer] ?? []
+        layerResults.removeAll { $0.sourceIndex == request.sourceIndex }
+        layerResults.append(MVDExtractedTrainingImage(sourceIndex: request.sourceIndex, image: image))
+        extractedImagesByLayer[request.layer] = layerResults
+        hvkLayer = request.layer
+        hvkStatus = request.layer == .LE
+            ? "LE RECTANGLE READY — TAP CREATE LE EMBEDDING + SE"
+            : "\(request.layer.rawValue) EXTRACTION READY — TAP CREATE \(request.layer.rawValue) EMBEDDING + SE"
+        extractionRequest = nil
     }
 }
 
@@ -2404,6 +2425,152 @@ private struct VisionExtractionView: View {
             width: displayed.width,
             height: displayed.height
         )
+    }
+}
+
+/// LE training uses a literal rectangular crop so connected aircraft
+/// assemblies can be retained together instead of being reduced to one
+/// segmented silhouette.
+private struct MVDLERectangleExtractionView: View {
+    let image: UIImage
+    let onAccept: (UIImage) -> Void
+    let onCancel: () -> Void
+
+    private var sourceImage: UIImage { image.normalizedForVision() }
+    @State private var dragStart: CGPoint?
+    @State private var dragEnd: CGPoint?
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { proxy in
+                let imageRect = displayedImageRect(in: proxy.size, imageSize: sourceImage.size)
+                let displayedSelection = selectionRect.map { rect in
+                    CGRect(x: imageRect.minX + rect.minX * imageRect.width,
+                           y: imageRect.minY + rect.minY * imageRect.height,
+                           width: rect.width * imageRect.width,
+                           height: rect.height * imageRect.height)
+                }
+                ZStack {
+                    Color.black
+                    Image(uiImage: sourceImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+
+                    if let selection = displayedSelection {
+                        Rectangle()
+                            .fill(Color.cyan.opacity(0.18))
+                            .frame(width: selection.width, height: selection.height)
+                            .overlay(Rectangle().stroke(Color.cyan, lineWidth: 2))
+                            .position(x: selection.midX, y: selection.midY)
+                    }
+
+                    VStack {
+                        Text("LE RECTANGLE EXTRACTION")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.72), in: Capsule())
+                        Spacer()
+                        Text("Drag around the complete LE assembly: wheel, strut and doors")
+                            .font(.caption.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .padding(8)
+                            .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(12)
+                    .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 3)
+                        .onChanged { value in
+                            guard imageRect.width > 0, imageRect.height > 0 else { return }
+                            if dragStart == nil {
+                                dragStart = normalized(clamp(value.startLocation, to: imageRect), in: imageRect)
+                            }
+                            dragEnd = normalized(clamp(value.location, to: imageRect), in: imageRect)
+                        }
+                        .onEnded { value in
+                            guard imageRect.width > 0, imageRect.height > 0 else { return }
+                            if dragStart == nil {
+                                dragStart = normalized(clamp(value.startLocation, to: imageRect), in: imageRect)
+                            }
+                            dragEnd = normalized(clamp(value.location, to: imageRect), in: imageRect)
+                        }
+                )
+            }
+            .navigationTitle("LE VISUAL EXTRACTION")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    Button("CLEAR") {
+                        dragStart = nil
+                        dragEnd = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(selectionRect == nil)
+
+                    Button {
+                        if let cropped = cropSelection() { onAccept(cropped) }
+                    } label: {
+                        Label("USE RECTANGLE", systemImage: "crop.rotate")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(selectionRect.map { $0.width < 0.01 || $0.height < 0.01 } ?? true)
+                }
+                .frame(maxWidth: .infinity)
+                .padding()
+                .background(.black.opacity(0.88))
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+            }
+        }
+    }
+
+    private var selectionRect: CGRect? {
+        guard let dragStart, let dragEnd else { return nil }
+        return CGRect(
+            x: min(dragStart.x, dragEnd.x),
+            y: min(dragStart.y, dragEnd.y),
+            width: abs(dragEnd.x - dragStart.x),
+            height: abs(dragEnd.y - dragStart.y)
+        )
+    }
+
+    private func displayedImageRect(in size: CGSize, imageSize: CGSize) -> CGRect {
+        guard size.width > 0, size.height > 0, imageSize.width > 0, imageSize.height > 0 else { return .zero }
+        let scale = min(size.width / imageSize.width, size.height / imageSize.height)
+        let fitted = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2,
+                      width: fitted.width, height: fitted.height)
+    }
+
+    private func clamp(_ point: CGPoint, to rect: CGRect) -> CGPoint {
+        CGPoint(x: min(max(point.x, rect.minX), rect.maxX), y: min(max(point.y, rect.minY), rect.maxY))
+    }
+
+    private func normalized(_ point: CGPoint, in rect: CGRect) -> CGPoint {
+        CGPoint(x: min(max((point.x - rect.minX) / max(rect.width, 1), 0), 1),
+                y: min(max((point.y - rect.minY) / max(rect.height, 1), 0), 1))
+    }
+
+    private func cropSelection() -> UIImage? {
+        guard let selection = selectionRect,
+              let cgImage = sourceImage.cgImage,
+              selection.width >= 0.01, selection.height >= 0.01 else { return nil }
+        // The gesture is stored in normalized image coordinates, so the crop
+        // maps directly to source pixels regardless of screen size/letterbox.
+        let pixelX = min(max(Int(floor(selection.minX * CGFloat(cgImage.width))), 0), cgImage.width - 1)
+        let pixelY = min(max(Int(floor(selection.minY * CGFloat(cgImage.height))), 0), cgImage.height - 1)
+        let pixelRight = min(cgImage.width, max(pixelX + 1, Int(ceil(selection.maxX * CGFloat(cgImage.width)))))
+        let pixelBottom = min(cgImage.height, max(pixelY + 1, Int(ceil(selection.maxY * CGFloat(cgImage.height)))))
+        guard let cropped = cgImage.cropping(to: CGRect(x: pixelX, y: pixelY,
+                                                        width: pixelRight - pixelX,
+                                                        height: pixelBottom - pixelY)) else { return nil }
+        return UIImage(cgImage: cropped, scale: sourceImage.scale, orientation: .up)
     }
 }
 
