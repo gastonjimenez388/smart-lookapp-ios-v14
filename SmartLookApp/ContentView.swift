@@ -748,8 +748,12 @@ struct SearchView: View {
                 VisionExtractionView(
                     image: image.normalizedForVision().downsampled(maxDimension: 1024)
                 ) { cropped in
+                    // Match the v12.7 extraction flow: a new extraction starts
+                    // a fresh query while retaining the source/context image.
+                    resetSearchResultsPreservingImages()
                     extractedImage = cropped
                     imageStatus = "Piece extracted locally; SEARCH is ready"
+                    persistLastSearch()
                     showExtractor = false
                 } onCancel: { showExtractor = false }
             }
