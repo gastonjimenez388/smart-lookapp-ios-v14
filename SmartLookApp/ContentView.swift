@@ -1900,11 +1900,7 @@ struct TrainingView: View {
             } else {
                 Button(layer.rawValue) {
                     hvkLayer = layer
-                    if layer == .LE {
-                        openExtraction(for: .LE)
-                    } else {
-                        saveV14Training()
-                    }
+                    openExtraction(for: layer)
                 }
                 .font(.headline.weight(.bold))
                 .buttonStyle(.plain)
@@ -1912,12 +1908,7 @@ struct TrainingView: View {
             Text(hvkLayerStates[layer.rawValue] ?? "EMPTY")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle((hvkLayerStates[layer.rawValue] == "READY") ? .green : .secondary)
-            if layer != .SE {
-                Button(layer == .LE ? "BOX EXTRACT" : "AI EXTRACT") { openExtraction(for: layer) }
-                    .font(.caption2.weight(.bold))
-                    .buttonStyle(.borderedProminent)
-                    .tint(layer == .LE ? .cyan : .purple)
-            } else {
+            if layer == .SE {
                 Text("GENERATED FROM METADATA")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
@@ -2000,7 +1991,7 @@ struct TrainingView: View {
                                 .onTapGesture { hvkLayer = layer }
                         }
                     }
-                    Text("Tap AI EXTRACT on the layer you are preparing. Only its extracted reference appears above that layer; the preparation reel remains the shared context.")
+                    Text("Tap CE or PE to open the V12 silhouette extractor; tap LE to open its rectangular extractor. The preparation reel remains the shared context.")
                         .font(.caption2).foregroundStyle(.secondary)
                     Picker("LE LOCATION", selection: $hvkLocationId) {
                         Text("SELECT CONTROLLED LOCATION").tag("")
